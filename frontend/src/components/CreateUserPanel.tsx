@@ -1,0 +1,333 @@
+// Create User — superuser-only card shown above the role list on the Assign
+// Role page. Two ways in: add a single user with the form, or bulk-import
+// many from an .xlsx filled in from a downloadable template.
+//
+// There's no email-invite flow, so when a password is left blank the server
+// generates a temporary one and returns it ONCE; this card shows it (with
+// copy / download) right after creation. Creating an account doesn't give it
+// a license seat — that's still done on the Activation Codes page.
+import { useRef, useState } from "react";
+import { Panel, PlusIcon } from "../lib/ui";
+import {
+  ApiError,
+  usersApi,
+  type User,
+  type UserImportOut,
+} from "../lib/api";
+
+type Mode = "single" | "bulk";
+
+function downloadFile(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function csvCell(v: string | null | undefined) {
+  const s = v ?? "";
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export default function CreateUserPanel({ managers, onCreated }: { managers: User[]; onCreated: () => void }) {
+  const [mode, setMode] = useState<Mode>("single");
+
+  return (
+    <Panel
+      title="Create user"
+      subtitle="Add one person, or import many at once from a spreadsheet. New users need a license seat before they can sign in."
+      right={
+        <div className="flex gap-1">
+          {(["single", "bulk"] as Mode[]).map((m) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              className={`px-3 h-8 rounded-md text-xs font-medium transition-colors ${
+                mode === m ? "bg-primary text-primary-foreground" : "border border-line text-ink-soft hover:bg-paper hover:text-ink"
+              }`}
+            >
+              {m === "single" ? "Single user" : "Bulk import (.xlsx)"}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      <div className="p-5">
+        {mode === "single" ? <SingleUserForm managers={managers} onCreated={onCreated} /> : <BulkImport onCreated={onCreated} />}
+      </div>
+    </Panel>
+  );
+}
+
+function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: () => void }) {
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"employee" | "manager">("employee");
+  const [managerId, setManagerId] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<{ name: string; email: string; tempPassword: string | null } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const valid = fullName.trim() && /^\S+@\S+\.\S+$/.test(email.trim());
+
+  async function submit() {
+    if (!valid) return;
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      const res = await usersApi.create({
+        full_name: fullName.trim(),
+        email: email.trim(),
+        role,
+        manager_id: role === "employee" && managerId ? managerId : null,
+        password: password || undefined,
+      });
+      setDone({ name: res.user.full_name, email: res.user.email, tempPassword: res.temporary_password });
+      setFullName("");
+      setEmail("");
+      setRole("employee");
+      setManagerId("");
+      setPassword("");
+      onCreated();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't create that user.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard blocked — the password is visible to copy by hand */
+    }
+  }
+
+  const input = "mt-1 w-full h-9 px-2.5 rounded-md border border-line text-sm text-ink bg-surface";
+  const label = "text-[11px] font-medium text-ink-soft";
+
+  return (
+    <div className="space-y-4">
+      <div className="grid sm:grid-cols-2 gap-3">
+        <div>
+          <label className={label}>Full name *</label>
+          <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Jane Doe" className={input} />
+        </div>
+        <div>
+          <label className={label}>Email *</label>
+          <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="jane.doe@company.com" className={input} />
+        </div>
+        <div>
+          <label className={label}>Access level</label>
+          <select value={role} onChange={(e) => setRole(e.target.value as "employee" | "manager")} className={input}>
+            <option value="employee">Employee</option>
+            <option value="manager">Manager</option>
+          </select>
+        </div>
+        <div>
+          <label className={label}>Reports to</label>
+          <select
+            value={managerId}
+            onChange={(e) => setManagerId(e.target.value)}
+            disabled={role !== "employee"}
+            className={`${input} disabled:opacity-50`}
+          >
+            <option value="">No manager</option>
+            {managers.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.full_name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="sm:col-span-2">
+          <label className={label}>Password (optional)</label>
+          <input
+            type="text"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Leave blank to generate a strong temporary password"
+            autoComplete="off"
+            className={`${input} font-mono`}
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <button
+          onClick={submit}
+          disabled={busy || !valid}
+          className="h-9 px-4 inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-50"
+        >
+          <PlusIcon size={12} />
+          {busy ? "Creating…" : "Create user"}
+        </button>
+        {error && <p className="text-sm text-danger">{error}</p>}
+      </div>
+
+      {done && (
+        <div className="rounded-md border border-success/30 bg-success-bg px-4 py-3 text-sm space-y-1">
+          <p className="font-semibold text-success">
+            Created {done.name} ({done.email})
+          </p>
+          {done.tempPassword ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
+              Temporary password (shown once):
+              <code className="font-mono text-ink bg-surface border border-line rounded px-1.5 py-0.5">{done.tempPassword}</code>
+              <button onClick={() => copy(done.tempPassword!)} className="font-medium text-primary hover:text-primary-hover">
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-ink-soft">They can sign in with the password you set, once they have a license seat.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BulkImport({ onCreated }: { onCreated: () => void }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<UserImportOut | null>(null);
+
+  async function getTemplate() {
+    setError(null);
+    try {
+      downloadFile("tsheet-user-import-template.xlsx", await usersApi.importTemplate());
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't download the template.");
+    }
+  }
+
+  async function runImport() {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const res = await usersApi.importXlsx(file);
+      setResult(res);
+      setFile(null);
+      if (fileRef.current) fileRef.current.value = "";
+      if (res.created > 0) onCreated();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't import that file.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function downloadResults() {
+    if (!result) return;
+    const lines = [["Row", "Full Name", "Email", "Role", "Status", "Temporary Password", "Error"].join(",")];
+    for (const r of result.results) {
+      lines.push(
+        [String(r.row), csvCell(r.full_name), csvCell(r.email), csvCell(r.role), r.status, csvCell(r.temporary_password), csvCell(r.error)].join(",")
+      );
+    }
+    downloadFile("tsheet-import-results.csv", new Blob([lines.join("\n")], { type: "text/csv" }));
+  }
+
+  return (
+    <div className="space-y-4">
+      <ol className="text-xs text-ink-soft space-y-1 list-decimal pl-4">
+        <li>
+          Download the template and fill one user per row.{" "}
+          <button onClick={getTemplate} className="font-medium text-primary hover:text-primary-hover underline">
+            Download template (.xlsx)
+          </button>
+        </li>
+        <li>Columns: Full Name and Email are required; Role, Manager Email and Password are optional (blank passwords are generated).</li>
+        <li>Upload the saved file below — up to 500 users at a time.</li>
+      </ol>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          onChange={(e) => {
+            setFile(e.target.files?.[0] ?? null);
+            setResult(null);
+          }}
+          className="text-xs text-ink-soft file:mr-3 file:h-8 file:px-3 file:rounded-md file:border file:border-line file:bg-surface file:text-xs file:font-medium file:text-ink hover:file:bg-paper"
+        />
+        <button
+          onClick={runImport}
+          disabled={busy || !file}
+          className="h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-50"
+        >
+          {busy ? "Importing…" : "Import users"}
+        </button>
+      </div>
+      {error && <p className="text-sm text-danger">{error}</p>}
+
+      {result && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-ink">
+              <span className="font-semibold text-success">{result.created} created</span>
+              {result.failed > 0 && <span className="font-semibold text-danger"> · {result.failed} failed</span>}
+            </p>
+            <button onClick={downloadResults} className="text-xs font-medium text-primary hover:text-primary-hover">
+              Download results (.csv{result.results.some((r) => r.temporary_password) ? ", includes temporary passwords" : ""})
+            </button>
+          </div>
+          <div className="max-h-64 overflow-y-auto rounded-md border border-line">
+            <table className="w-full text-xs">
+              <thead className="sticky top-0 bg-paper text-ink-faint text-left">
+                <tr>
+                  <th className="px-3 py-2 font-medium w-12">Row</th>
+                  <th className="px-3 py-2 font-medium">User</th>
+                  <th className="px-3 py-2 font-medium">Result</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {result.results.map((r) => (
+                  <tr key={r.row}>
+                    <td className="px-3 py-2 text-ink-faint">{r.row}</td>
+                    <td className="px-3 py-2 text-ink">
+                      {r.full_name || "—"} <span className="text-ink-soft">· {r.email || "no email"}</span>
+                    </td>
+                    <td className="px-3 py-2">
+                      {r.status === "created" ? (
+                        <span className="text-success">
+                          Created
+                          {r.temporary_password && (
+                            <>
+                              {" "}
+                              · <code className="font-mono text-ink">{r.temporary_password}</code>
+                            </>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="text-danger">{r.error}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {result.results.some((r) => r.temporary_password) && (
+            <p className="text-[11px] text-ink-faint">Temporary passwords are shown only now — download the results file to keep them.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

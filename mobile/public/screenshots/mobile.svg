@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844">
+  <rect width="390" height="844" rx="0" fill="#F4F5F1"/>
+
+  <!-- status bar -->
+  <rect x="0" y="0" width="390" height="34" fill="#F4F5F1"/>
+  <rect x="24" y="14" width="40" height="8" rx="2" fill="#16213A"/>
+  <rect x="312" y="14" width="54" height="8" rx="2" fill="#16213A"/>
+
+  <!-- navy header -->
+  <rect x="0" y="34" width="390" height="96" fill="#0F1728"/>
+  <rect x="24" y="68" width="150" height="16" rx="2" fill="#F4F5F1"/>
+  <rect x="24" y="92" width="100" height="9" rx="2" fill="#96A0B8"/>
+  <circle cx="348" cy="82" r="16" fill="#22335C"/>
+
+  <!-- day strip -->
+  <g font-family="sans-serif">
+    <circle cx="44" cy="166" r="18" fill="none"/>
+    <rect x="34" y="146" width="20" height="8" rx="2" fill="#9AA3B2"/>
+    <circle cx="44" cy="172" r="4" fill="#C8CBC1"/>
+
+    <rect x="83" y="146" width="20" height="8" rx="2" fill="#9AA3B2"/>
+    <circle cx="93" cy="172" r="4" fill="#C8CBC1"/>
+
+    <rect x="132" y="146" width="20" height="8" rx="2" fill="#F4F5F1"/>
+    <circle cx="142" cy="172" r="18" fill="#A9762F"/>
+
+    <rect x="181" y="146" width="20" height="8" rx="2" fill="#9AA3B2"/>
+    <circle cx="191" cy="172" r="4" fill="#C8CBC1"/>
+
+    <rect x="230" y="146" width="20" height="8" rx="2" fill="#9AA3B2"/>
+    <circle cx="240" cy="172" r="4" fill="#C8CBC1"/>
+
+    <rect x="279" y="146" width="20" height="8" rx="2" fill="#9AA3B2"/>
+    <circle cx="289" cy="172" r="4" fill="#C8CBC1"/>
+
+    <rect x="328" y="146" width="20" height="8" rx="2" fill="#9AA3B2"/>
+    <circle cx="338" cy="172" r="4" fill="#C8CBC1"/>
+  </g>
+
+  <!-- summary chip -->
+  <rect x="24" y="210" width="342" height="64" rx="10" fill="#FFFFFF" stroke="#E1E3DC"/>
+  <rect x="44" y="230" width="140" height="10" rx="2" fill="#5B6579"/>
+  <rect x="44" y="246" width="60" height="16" rx="3" fill="#16213A"/>
+  <rect x="290" y="236" width="56" height="26" rx="6" fill="#23345A"/>
+  <rect x="300" y="245" width="36" height="8" rx="2" fill="#FFFFFF"/>
+
+  <!-- entry cards -->
+  <g font-family="sans-serif">
+    <rect x="24" y="296" width="342" height="82" rx="10" fill="#FFFFFF" stroke="#E1E3DC"/>
+    <rect x="24" y="296" width="4" height="82" rx="2" fill="#23345A"/>
+    <rect x="44" y="316" width="160" height="11" rx="2" fill="#16213A"/>
+    <rect x="44" y="334" width="110" height="9" rx="2" fill="#9AA3B2"/>
+    <rect x="300" y="320" width="46" height="18" rx="4" fill="#EBEEF4"/>
+    <rect x="44" y="354" width="90" height="9" rx="2" fill="#5B6579"/>
+
+    <rect x="24" y="390" width="342" height="82" rx="10" fill="#FFFFFF" stroke="#E1E3DC"/>
+    <rect x="24" y="390" width="4" height="82" rx="2" fill="#A9762F"/>
+    <rect x="44" y="410" width="180" height="11" rx="2" fill="#16213A"/>
+    <rect x="44" y="428" width="100" height="9" rx="2" fill="#9AA3B2"/>
+    <rect x="300" y="414" width="46" height="18" rx="4" fill="#FAF0DE"/>
+    <rect x="44" y="448" width="90" height="9" rx="2" fill="#5B6579"/>
+
+    <rect x="24" y="484" width="342" height="82" rx="10" fill="#FFFFFF" stroke="#E1E3DC"/>
+    <rect x="24" y="484" width="4" height="82" rx="2" fill="#23345A"/>
+    <rect x="44" y="504" width="150" height="11" rx="2" fill="#16213A"/>
+    <rect x="44" y="522" width="120" height="9" rx="2" fill="#9AA3B2"/>
+    <rect x="300" y="508" width="46" height="18" rx="4" fill="#EBEEF4"/>
+    <rect x="44" y="542" width="90" height="9" rx="2" fill="#5B6579"/>
+  </g>
+
+  <!-- floating action button -->
+  <circle cx="338" cy="700" r="28" fill="#A9762F"/>
+  <rect x="330" y="698" width="16" height="4" rx="2" fill="#FFFFFF"/>
+  <rect x="336" y="692" width="4" height="16" rx="2" fill="#FFFFFF"/>
+
+  <!-- bottom tab bar -->
+  <rect x="0" y="774" width="390" height="70" fill="#FFFFFF"/>
+  <rect x="0" y="774" width="390" height="1" fill="#E1E3DC"/>
+  <circle cx="70" cy="809" r="4" fill="#23345A"/>
+  <rect x="58" y="820" width="24" height="7" rx="2" fill="#23345A"/>
+  <circle cx="160" cy="809" r="4" fill="#9AA3B2"/>
+  <rect x="148" y="820" width="24" height="7" rx="2" fill="#9AA3B2"/>
+  <circle cx="230" cy="809" r="4" fill="#9AA3B2"/>
+  <rect x="216" y="820" width="28" height="7" rx="2" fill="#9AA3B2"/>
+  <circle cx="320" cy="809" r="4" fill="#9AA3B2"/>
+  <rect x="304" y="820" width="32" height="7" rx="2" fill="#9AA3B2"/>
+</svg>

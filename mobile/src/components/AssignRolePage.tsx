@@ -1,0 +1,511 @@
+// User & Access Setup. Change an account's access level — Employee <-> Manager,
+// and Employee/Manager -> Admin. Granting or removing Admin is superuser-only
+// (`canGrantAdmin`); the superuser account itself is never listed or editable.
+// Every write here is re-checked server-side.
+import { useEffect, useState } from "react";
+import { Avatar, Panel, StatusBadge } from "../lib/ui";
+import { ApiError, organizationsApi, roleLabel, usersApi, type OrganizationOut, type Role, type User } from "../lib/api";
+import CreateUserPanel from "./CreateUserPanel";
+
+// Shared column template for the header and every row.
+const ROW = "grid grid-cols-[minmax(220px,1.6fr)_150px_100px_minmax(240px,1.3fr)_minmax(200px,1fr)_minmax(480px,2.2fr)] items-center gap-3 px-5";
+
+export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmin?: boolean }) {
+  const [users, setUsers] = useState<User[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [orgs, setOrgs] = useState<OrganizationOut[]>([]);
+  const [orgPicks, setOrgPicks] = useState<Record<string, string>>({});
+  const [managerPicks, setManagerPicks] = useState<Record<string, string>>({});
+  // Superuser only: narrow the table to one organization's people.
+  const [orgFilter, setOrgFilter] = useState("");
+  // The user being edited (name / email), if the edit dialog is open.
+  const [editing, setEditing] = useState<User | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+
+  const [newPw, setNewPw] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string; temp?: string } | null>(null);
+
+  async function resetPassword() {
+    if (!editing) return;
+    setPwBusy(true);
+    setPwMsg(null);
+    try {
+      const r = await usersApi.resetPassword(editing.id, newPw.trim());
+      setNewPw("");
+      setPwMsg({ ok: true, text: r.message, temp: r.temporary_password ?? undefined });
+    } catch (e) {
+      setPwMsg({ ok: false, text: e instanceof ApiError ? e.message : "Couldn't reset the password." });
+    } finally {
+      setPwBusy(false);
+    }
+  }
+
+  // Superuser: permanently delete an account, after seeing what goes with it and typing the email to confirm.
+  const [delUser, setDelUser] = useState<User | null>(null);
+  const [delImpact, setDelImpact] = useState<Awaited<ReturnType<typeof usersApi.deleteImpact>> | null>(null);
+  const [delConfirm, setDelConfirm] = useState("");
+  const [delBusy, setDelBusy] = useState(false);
+  const [delError, setDelError] = useState<string | null>(null);
+
+  async function openDelete(u: User) {
+    setDelUser(u);
+    setDelImpact(null);
+    setDelConfirm("");
+    setDelError(null);
+    try {
+      setDelImpact(await usersApi.deleteImpact(u.id));
+    } catch (e) {
+      setDelError(e instanceof ApiError ? e.message : "Couldn't check this account.");
+    }
+  }
+
+  async function confirmDelete() {
+    if (!delUser) return;
+    setDelBusy(true);
+    setDelError(null);
+    try {
+      await usersApi.remove(delUser.id);
+      setUsers((prev) => (prev ? prev.filter((x) => x.id !== delUser.id) : prev));
+      setDelUser(null);
+    } catch (e) {
+      setDelError(e instanceof ApiError ? e.message : "Couldn't delete the account.");
+    } finally {
+      setDelBusy(false);
+    }
+  }
+
+  function openEdit(u: User) {
+    setNewPw("");
+    setPwMsg(null);
+    setEditing(u);
+    setEditName(u.full_name);
+    setEditEmail(u.email);
+    setEditError(null);
+  }
+
+  async function saveEdit() {
+    if (!editing) return;
+    setEditSaving(true);
+    setEditError(null);
+    try {
+      const fields: { full_name?: string; email?: string } = {};
+      if (editName.trim() !== editing.full_name) fields.full_name = editName.trim();
+      if (editEmail.trim() !== editing.email) fields.email = editEmail.trim();
+      if (Object.keys(fields).length) {
+        const updated = await usersApi.update(editing.id, fields);
+        setUsers((prev) => (prev ? prev.map((x) => (x.id === updated.id ? { ...x, ...updated } : x)) : prev));
+      }
+      setEditing(null);
+    } catch (e) {
+      setEditError(e instanceof ApiError ? e.message : "Couldn't save the changes.");
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  function reload() {
+    usersApi
+      .list(undefined, orgFilter ? { organization_id: orgFilter } : undefined)
+      .then((all) => setUsers(all.filter((u) => !u.is_superuser)))
+      .catch(() => setError("Couldn't load users."));
+  }
+
+  useEffect(reload, [orgFilter]);
+  useEffect(() => {
+    organizationsApi.list().then(setOrgs).catch(() => {});
+  }, []);
+  async function handleSetRole(user: User, nextRole: Role) {
+    if (nextRole === "admin" && !confirm(`Give ${user.full_name} Admin access? Admins can manage users, projects and assignments.`)) return;
+    setBusyId(user.id);
+    setError(null);
+    try {
+      const updated = await usersApi.updateRole(user.id, nextRole);
+      setUsers((prev) => (prev ? prev.map((u) => (u.id === user.id ? updated : u)) : prev));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't update that user's role.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  // Enable or disable an account (a disabled person can't sign in; nothing is deleted).
+  async function handleToggleActive(user: User) {
+    setBusyId(user.id);
+    setError(null);
+    try {
+      const updated = await usersApi.setActive(user.id, user.is_active === false);
+      setUsers((prev) => (prev ? prev.map((u) => (u.id === user.id ? { ...u, ...updated } : u)) : prev));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't change that account.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  // Superuser only: the one organization an Admin manages.
+  async function handleSetOrg(user: User) {
+    const orgId = orgPicks[user.id] ?? user.organization_id ?? "";
+    setBusyId(user.id);
+    setError(null);
+    try {
+      const updated = await usersApi.assignOrganization(user.id, orgId || null);
+      setUsers((prev) => (prev ? prev.map((u) => (u.id === user.id ? updated : u)) : prev));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't assign that organization.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSetManager(user: User) {
+    // "" (the "No manager" option) means unassign — send that through as
+    // an explicit null, same reasoning as ProjectAssignmentPage's "No
+    // manager" option.
+    const managerId = managerPicks[user.id] ?? user.manager_id ?? "";
+    setBusyId(user.id);
+    setError(null);
+    try {
+      const updated = await usersApi.assignManager(user.id, managerId || null);
+      setUsers((prev) => (prev ? prev.map((u) => (u.id === user.id ? updated : u)) : prev));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't reassign that employee's manager.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const managers = (users ?? []).filter((u) => u.role === "manager");
+  // Who someone can report to: any manager, or an admin (e.g. the first manager under an admin).
+  const reportTargets = (users ?? []).filter((u) => u.role === "manager" || u.role === "admin");
+
+  return (
+    <div className="space-y-4">
+    <CreateUserPanel managers={managers} onCreated={reload} />
+    <Panel
+      title="Assign Access Level"
+      subtitle="Change a user's access level (Employee, Manager, Admin) or choose who each employee or manager reports to."
+    >
+      {canGrantAdmin && (
+        <div className="flex flex-wrap items-center gap-3 px-5 py-3 border-b border-line">
+          <label className="text-xs font-semibold uppercase tracking-wide text-ink-soft" htmlFor="access-org-filter">
+            Organization
+          </label>
+          <select
+            id="access-org-filter"
+            value={orgFilter}
+            onChange={(e) => setOrgFilter(e.target.value)}
+            className="rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-ink"
+          >
+            <option value="">All organizations</option>
+            {orgs.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+          {orgFilter && (
+            <button type="button" onClick={() => setOrgFilter("")} className="text-xs text-ink-soft underline">
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+      {error && <div className="px-5 py-3 text-sm text-danger bg-danger-bg border-b border-line">{error}</div>}
+      {!users && <div className="px-5 py-8 text-center text-sm text-ink-soft">Loading…</div>}
+      {users && users.length === 0 && (
+        <div className="px-5 py-8 text-center text-sm text-ink-soft">No users found.</div>
+      )}
+      {users && users.length > 0 && (
+        <div className="overflow-x-auto">
+          <div className="min-w-[1200px]">
+            <div className={`${ROW} py-2 bg-paper border-b border-line text-[11px] font-semibold uppercase tracking-wide text-ink-soft`}>
+              <span>User</span>
+              <span>Status</span>
+              <span>Access Level</span>
+              <span>Reports To</span>
+              <span>Organization</span>
+              <span>Change Access</span>
+            </div>
+            <div className="divide-y divide-line">
+              {users.map((u) => {
+                const managerPicked = managerPicks[u.id] ?? u.manager_id ?? "";
+                const managerUnchanged = managerPicked === (u.manager_id ?? "");
+                const canReport = u.role === "employee" || u.role === "manager";
+                return (
+                  <div key={u.id} className={`${ROW} py-3`}>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar name={u.full_name} size={32} />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ink truncate">{u.full_name}</p>
+                        <p className="text-xs text-ink-soft truncate">{u.email}</p>
+                      </div>
+                    </div>
+                    {/* Every listed account is a real, already-active user —
+                        there's no inactive/pending state in the data model yet. */}
+                    <div className="flex items-center gap-2">
+                      {u.is_active === false ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-xs font-semibold bg-danger-bg text-danger">
+                          <span className="w-1.5 h-1.5 rounded-full bg-current opacity-70" />
+                          Disabled
+                        </span>
+                      ) : (
+                        <StatusBadge status="Active" />
+                      )}
+                      {(canGrantAdmin || u.role !== "admin") && (
+                        <button
+                          role="switch"
+                          aria-checked={u.is_active !== false}
+                          aria-label={u.is_active === false ? `Enable ${u.full_name}` : `Disable ${u.full_name}`}
+                          title={u.is_active === false ? "Enable this account" : "Disable this account"}
+                          disabled={busyId === u.id}
+                          onClick={() => void handleToggleActive(u)}
+                          className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${u.is_active === false ? "bg-line" : "bg-success"}`}
+                        >
+                          <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${u.is_active === false ? "translate-x-0.5" : "translate-x-4"}`} />
+                        </button>
+                      )}
+                    </div>
+                    <span className="text-xs text-ink-soft">{roleLabel(u)}</span>
+                    <div className="flex items-center gap-2">
+                      {canReport ? (
+                        <>
+                          <select
+                            value={managerPicked}
+                            disabled={busyId === u.id}
+                            onChange={(e) => setManagerPicks((prev) => ({ ...prev, [u.id]: e.target.value }))}
+                            className="h-8 w-40 rounded-md border border-line bg-surface px-2 text-xs text-ink disabled:opacity-50"
+                          >
+                            <option value="">No manager</option>
+                            {/* A manager can report to another manager, never to themselves. */}
+                            {reportTargets
+                              .filter((m) => m.id !== u.id)
+                              .map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.full_name}
+                                  {m.role === "admin" ? " (Admin)" : ""}
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            onClick={() => handleSetManager(u)}
+                            disabled={busyId === u.id || managerUnchanged}
+                            className="px-3 h-8 rounded-md text-xs font-medium border border-primary text-primary hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                          >
+                            Set
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-xs text-ink-faint">—</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {u.role !== "admin" ? (
+                        <span className="text-xs text-ink-faint">—</span>
+                      ) : canGrantAdmin ? (
+                        <>
+                          <select
+                            value={orgPicks[u.id] ?? u.organization_id ?? ""}
+                            disabled={busyId === u.id}
+                            onChange={(e) => setOrgPicks((prev) => ({ ...prev, [u.id]: e.target.value }))}
+                            className="h-8 w-36 rounded-md border border-line bg-surface px-2 text-xs text-ink disabled:opacity-50"
+                          >
+                            <option value="">Not assigned</option>
+                            {orgs.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            onClick={() => handleSetOrg(u)}
+                            disabled={busyId === u.id || (orgPicks[u.id] ?? u.organization_id ?? "") === (u.organization_id ?? "")}
+                            className="px-3 h-8 rounded-md text-xs font-medium border border-primary text-primary hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                          >
+                            Set
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-xs text-ink-soft">{orgs.find((o) => o.id === u.organization_id)?.name ?? "Not assigned"}</span>
+                      )}
+                    </div>
+                    <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
+                      {(canGrantAdmin || u.role !== "admin") && (
+                        <button
+                          onClick={() => openEdit(u)}
+                          className="px-3 h-8 rounded-md text-xs font-medium border border-primary text-primary hover:bg-primary hover:text-primary-foreground transition-colors"
+                        >
+                          Edit
+                        </button>
+                      )}
+                      {canGrantAdmin && (
+                        <button
+                          onClick={() => void openDelete(u)}
+                          className="px-3 h-8 rounded-md text-xs font-medium border border-danger text-danger hover:bg-danger hover:text-white transition-colors"
+                        >
+                          Delete
+                        </button>
+                      )}
+                      {[
+                        u.role === "employee" && { label: "Promote to Manager", to: "manager" as Role, admin: false },
+                        u.role === "manager" && { label: "Demote to Employee", to: "employee" as Role, admin: false },
+                        u.role !== "admin" && { label: "Promote to Admin", to: "admin" as Role, admin: true },
+                        u.role === "admin" && { label: "Demote to Manager", to: "manager" as Role, admin: true },
+                        u.role === "admin" && { label: "Demote to Employee", to: "employee" as Role, admin: true },
+                      ]
+                        .filter((x): x is { label: string; to: Role; admin: boolean } => Boolean(x))
+                        // Anything that grants or removes Admin access is superuser-only.
+                        .filter((x) => canGrantAdmin || !x.admin)
+                        .map((x) => (
+                          <button
+                            key={x.to}
+                            onClick={() => handleSetRole(u, x.to)}
+                            disabled={busyId === u.id}
+                            className="px-3 h-8 rounded-md text-xs font-medium border border-line text-ink-soft hover:bg-paper hover:text-ink transition-colors disabled:opacity-50"
+                          >
+                            {busyId === u.id ? "Saving…" : x.label}
+                          </button>
+                        ))}
+                      {u.role === "admin" && !canGrantAdmin && (
+                        <span className="text-[11px] text-ink-faint">Only the superuser can change an Admin</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </Panel>
+    {delUser && (
+      <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+        <div className="bg-surface-raised rounded-lg shadow-2xl w-full max-w-md p-6 animate-fade-in">
+          <h3 className="text-base font-semibold text-danger mb-1">Delete account</h3>
+          <p className="text-sm text-ink mb-3">
+            {delUser.full_name} <span className="text-ink-soft">({delUser.email})</span> will be deleted permanently. This can't be undone.
+          </p>
+          {delError && <div className="mb-3 rounded-md bg-danger-bg px-3 py-2 text-sm text-danger">{delError}</div>}
+          {delImpact && (
+            <ul className="mb-3 text-xs text-ink-soft space-y-1 list-disc pl-5">
+              <li>Removed with the account: {delImpact.timesheets} timesheet(s) ({delImpact.approved_timesheets} submitted or approved), {delImpact.leaves} leave(s), {delImpact.assignments} project assignment(s).</li>
+              {delImpact.direct_reports > 0 && <li>{delImpact.direct_reports} person/people who report to them will have no manager.</li>}
+              {delImpact.projects_managed > 0 && <li>{delImpact.projects_managed} project(s) they manage will have no manager.</li>}
+              {delImpact.tasks_owned > 0 && <li>{delImpact.tasks_owned} task(s) they own will be unassigned.</li>}
+            </ul>
+          )}
+          <label className="block text-xs font-semibold uppercase tracking-wide text-ink-soft mb-1" htmlFor="del-confirm">
+            Type the email to confirm
+          </label>
+          <input
+            id="del-confirm"
+            value={delConfirm}
+            onChange={(e) => setDelConfirm(e.target.value)}
+            placeholder={delUser.email}
+            autoComplete="off"
+            className="w-full h-9 rounded-md border border-line bg-surface px-3 text-sm text-ink"
+          />
+          <div className="flex gap-3 mt-5">
+            <button onClick={() => setDelUser(null)}
+              className="flex-1 h-9 rounded-md border border-line text-sm font-medium text-ink-soft hover:bg-paper transition-colors">
+              Cancel
+            </button>
+            <button
+              onClick={confirmDelete}
+              disabled={delBusy || !delImpact || delConfirm.trim().toLowerCase() !== delUser.email.toLowerCase()}
+              className="flex-1 h-9 rounded-md bg-danger text-white text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              {delBusy ? "Deleting…" : "Delete permanently"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+    {editing && (
+      <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+        <div className="bg-surface-raised rounded-lg shadow-2xl w-full max-w-md p-6 animate-fade-in">
+          <h3 className="text-base font-semibold text-ink mb-4">Edit user</h3>
+          {editError && <div className="mb-3 rounded-md bg-danger-bg px-3 py-2 text-sm text-danger">{editError}</div>}
+          <label className="block text-xs font-semibold uppercase tracking-wide text-ink-soft mb-1" htmlFor="edit-user-name">
+            Full name
+          </label>
+          <input
+            id="edit-user-name"
+            value={editName}
+            onChange={(e) => setEditName(e.target.value)}
+            className="w-full h-9 rounded-md border border-line bg-surface px-3 text-sm text-ink mb-3"
+          />
+          <label className="block text-xs font-semibold uppercase tracking-wide text-ink-soft mb-1" htmlFor="edit-user-email">
+            Email
+          </label>
+          <input
+            id="edit-user-email"
+            type="email"
+            value={editEmail}
+            onChange={(e) => setEditEmail(e.target.value)}
+            disabled={editing.auth_provider !== "local"}
+            className="w-full h-9 rounded-md border border-line bg-surface px-3 text-sm text-ink disabled:opacity-60"
+          />
+          {editing.auth_provider !== "local" && (
+            <p className="mt-1 text-[11px] text-ink-faint">This account signs in with Google/Microsoft, so the email can't be changed.</p>
+          )}
+          {canGrantAdmin && editing.auth_provider === "local" && (
+            <div className="mt-5 pt-4 border-t border-line">
+              <label className="block text-xs font-semibold uppercase tracking-wide text-ink-soft mb-1" htmlFor="reset-pw">
+                Reset password
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="reset-pw"
+                  type="text"
+                  autoComplete="off"
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  placeholder="New password (blank = generate)"
+                  className="flex-1 h-9 rounded-md border border-line bg-surface px-3 text-sm text-ink"
+                />
+                <button
+                  onClick={resetPassword}
+                  disabled={pwBusy}
+                  className="h-9 px-3 rounded-md border border-line text-sm font-medium text-ink hover:bg-paper disabled:opacity-60"
+                >
+                  {pwBusy ? "Resetting…" : "Reset"}
+                </button>
+              </div>
+              {pwMsg && (
+                <p className={`mt-2 text-xs ${pwMsg.ok ? "text-success" : "text-danger"}`}>
+                  {pwMsg.text}
+                  {pwMsg.temp && (
+                    <>
+                      {" "}Temporary password: <span className="font-mono select-all text-ink">{pwMsg.temp}</span> (shown once. Share it securely.)
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+          <div className="flex gap-3 mt-5">
+            <button
+              onClick={() => setEditing(null)}
+              className="flex-1 h-9 rounded-md border border-line text-sm font-medium text-ink-soft hover:bg-paper transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={saveEdit}
+              disabled={editSaving || !editName.trim() || !editEmail.trim()}
+              className="flex-1 h-9 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary-hover transition-colors disabled:opacity-60"
+            >
+              {editSaving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+    </div>
+  );
+}

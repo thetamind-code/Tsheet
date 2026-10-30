@@ -1,0 +1,165 @@
+/* ============================================================
+   Tsheet — Theme Configuration
+   This is the SINGLE source of truth for color, type, radius,
+   and spacing tokens used across the entire application.
+   Change a value here and it updates everywhere the app uses
+   the corresponding Tailwind utility (bg-primary, text-ink...).
+   ============================================================ */
+
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
+@import 'tailwindcss';
+
+@theme inline {
+  /* Surfaces */
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+
+  /* Ink / text */
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-ink-inverse: var(--ink-inverse);
+
+  /* Brand */
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-foreground: var(--primary-foreground);
+
+  /* Accent */
+  --color-brass: var(--brass);
+  --color-brass-hover: var(--brass-hover);
+  --color-brass-soft: var(--brass-soft);
+
+  /* Lines */
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+
+  /* Sidebar (dedicated dark surface) */
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-line: var(--sidebar-line);
+  --color-sidebar-fg: var(--sidebar-fg);
+  --color-sidebar-fg-muted: var(--sidebar-fg-muted);
+  --color-sidebar-active: var(--sidebar-active);
+
+  /* Status */
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+
+  /* Type */
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+
+  /* Radius — intentionally small/precise, not pill-shaped SaaS defaults */
+  --radius-sm: calc(var(--radius-base) - 2px);
+  --radius-md: var(--radius-base);
+  --radius-lg: calc(var(--radius-base) + 4px);
+}
+
+/* ------------------------------------------------------------
+   TOKEN VALUES — edit these to re-theme the entire product.
+   ------------------------------------------------------------ */
+:root {
+  /* Surfaces */
+  --paper: #F4F5F1;          /* app background — cool warm-grey paper */
+  --surface: #FFFFFF;         /* panels, cards, inputs */
+  --surface-raised: #FFFFFF;  /* modals, popovers */
+
+  /* Ink / text */
+  --ink: #16213A;             /* primary text — deep navy-ink */
+  --ink-soft: #5B6579;        /* secondary text */
+  --ink-faint: #9AA3B2;       /* placeholders, disabled */
+  --ink-inverse: #F4F5F1;     /* text on dark surfaces */
+
+  /* Brand — steel navy, used for primary actions & active states */
+  --primary: #23345A;
+  --primary-hover: #182444;
+  --primary-soft: #EBEEF4;
+  --primary-foreground: #FFFFFF;
+
+  /* Accent — muted brass, reserved for emphasis: ledger totals,
+     focus rings, active nav indicator. Never decorative. */
+  --brass: #7F5923;
+  --brass-hover: #6B4A1D;
+  --brass-soft: #F3E8D3;
+
+  /* Lines */
+  --line: #E1E3DC;
+  --line-strong: #C8CBC1;
+
+  /* Sidebar — the one bold surface in the product. Matched to the logo
+     asset's own baked-in navy background (sampled from
+     public/branding/default-logo.png) so the logo blends into the sidebar,
+     login panel, and the chip Logo draws behind it elsewhere, with no
+     visible seam around the image. */
+  --sidebar: #0F1728;
+  --sidebar-line: #263254;
+  --sidebar-fg: #F4F5F1;
+  --sidebar-fg-muted: #96A0B8;
+  --sidebar-active: #22335C;
+
+  /* Status */
+  --success: #2E6F4E;
+  --success-bg: #E7F2EA;
+  --warning: #A6631A;
+  --warning-bg: #FAF0DE;
+  --danger: #A6382A;
+  --danger-bg: #FAEAE6;
+  --info: #2A5C86;
+  --info-bg: #E8F0F6;
+
+  /* Layout */
+  --radius-base: 6px;
+  --sidebar-width: 248px;
+  --header-height: 60px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Numeric data — hours, totals, dates in grids — always set in mono
+   with tabular figures, so columns of numbers line up like a ledger. */
+.font-mono, .tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-line-strong); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-ink-faint); }
+
+/* Focus ring — brass, the accent's primary job */
+:focus-visible {
+  outline: 2px solid var(--color-brass);
+  outline-offset: 2px;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-fade-in {
+  animation: fade-in 0.15s ease-out;
+}

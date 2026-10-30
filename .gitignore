@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+data/
+*.db
+.DS_Store
+node_modules/
+pricing/My Calc/Tsheet_Estimate_Claude_Assisted - Copy.xlsx

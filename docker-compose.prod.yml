@@ -1,0 +1,81 @@
+name: tsheet-prod
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - db_data:/var/lib/mysql
+      # Official mysql image auto-runs any *.sql dropped here, but ONLY the
+      # very first time it starts against an empty data volume — safe to
+      # leave in place permanently; it will not touch an existing database.
+      - ./backend/app/db/schema_mysql.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
+    # Not published to the host on purpose — only backend/caddy need to
+    # reach it, and it talks to them over the internal compose network.
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [internal]
+    expose:
+      - "8000"
+    # Not published to the host either — reached only via the frontend
+    # nginx's /api/ proxy (see frontend/nginx.conf), so the backend is
+    # never directly internet-facing.
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api/v1}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks: [internal]
+    expose:
+      - "80"
+
+  # Public entrypoint: terminates HTTPS and automatically gets/renews a
+  # Let's Encrypt certificate for DOMAIN, then reverse-proxies everything
+  # to the frontend container (which itself proxies /api/ on to backend).
+  # This is the ONLY service exposed to the internet.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+    networks: [internal]
+
+networks:
+  internal:
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:

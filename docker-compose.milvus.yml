@@ -1,0 +1,37 @@
+# Milvus Standalone for production-style document search: ONE container (embedded etcd, local disk storage), so it
+# needs no MinIO / separate etcd images.
+#   docker compose -f docker-compose.milvus.yml up -d
+# then in the backend .env:   RAG_MILVUS_URI=http://localhost:19530
+# (Milvus Lite, the embedded default RAG_MILVUS_URI=./data/milvus.db, is for development: Linux/macOS, one backend process.)
+# Data lives in the named volume "milvus_data". For a multi-node / HA setup use Milvus's cluster install instead.
+services:
+  milvus:
+    image: milvusdb/milvus:v2.5.4
+    container_name: tsheet-milvus
+    command:
+      - bash
+      - -c
+      - |
+        printf 'listen-client-urls: http://0.0.0.0:2379\nadvertise-client-urls: http://0.0.0.0:2379\nquota-backend-bytes: 4294967296\nauto-compaction-mode: revision\nauto-compaction-retention: "1000"\n' > /milvus/configs/embedEtcd.yaml
+        exec milvus run standalone
+    environment:
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      COMMON_STORAGETYPE: local
+    security_opt:
+      - seccomp:unconfined
+    ports:
+      - "19530:19530"   # gRPC: what the backend connects to
+      - "9091:9091"     # health / metrics
+    volumes:
+      - milvus_data:/var/lib/milvus
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 20s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  milvus_data:

@@ -1,0 +1,7 @@
+{$DOMAIN} {
+	# Caddy automatically requests and renews a Let's Encrypt certificate
+	# for this domain the first time it starts — no certbot, no manual
+	# cron job. Requires DNS for DOMAIN to already point at this VPS's
+	# public IP, and ports 80+443 open, before you bring this up.
+	reverse_proxy frontend:80
+}

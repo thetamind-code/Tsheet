@@ -1,0 +1,31 @@
+# AI model on a GPU machine you control (a cloud VM, or your own box with an NVIDIA card), using vLLM.
+#   export VLLM_API_KEY=<make-up-a-long-secret>
+#   docker compose -f ai/docker-compose.gpu.yml up -d
+# On RunPod you don't use this file: create a Pod from the vLLM image instead (see ai/README.md).
+services:
+  vllm:
+    image: vllm/vllm-openai:latest
+    container_name: tsheet-vllm
+    ports:
+      - "8000:8000"
+    ipc: host
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+    environment:
+      HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
+    command: >
+      --model ${INSIGHTS_LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      --max-model-len 4096
+      --gpu-memory-utilization 0.90
+      --api-key ${VLLM_API_KEY:?set VLLM_API_KEY}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  hf-cache:

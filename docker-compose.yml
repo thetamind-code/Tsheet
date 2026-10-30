@@ -1,0 +1,67 @@
+name: tsheet-local
+
+# For testing on your own machine with Docker Desktop — no domain, no
+# Caddy, no HTTPS. The frontend's nginx is published straight to the host
+# instead. Run with:
+#
+#   docker compose -f docker-compose.local.yml up -d --build
+#
+# Then open http://localhost:8080
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - db_data_local:/var/lib/mysql
+      - ./backend/app/db/schema_mysql.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
+    # Published so you can inspect the DB with a local client (Workbench,
+    # TablePlus, DBeaver...) while testing. Remove this in anything beyond
+    # your own machine.
+    ports:
+      - "3307:3306"
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [internal]
+    # Published directly too, so you can hit http://localhost:8000/docs
+    # for the Swagger UI while testing, or curl it straight without going
+    # through the frontend's proxy.
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api/v1}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks: [internal]
+    ports:
+      - "8091:80"
+
+networks:
+  internal:
+
+volumes:
+  db_data_local:
