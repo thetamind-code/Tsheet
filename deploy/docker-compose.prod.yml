@@ -1,0 +1,203 @@
+# Production stack on ONE Hostinger VPS. The AI models run elsewhere (RunPod GPU) and are reached over HTTPS.
+#
+#   Internet -> caddy (HTTPS) -> frontend (nginx: built app, proxies /api) -> backend (FastAPI, N workers)
+#                                                                              |-> mysql   (data)
+#                                                                              |-> milvus  (document vectors)
+#                                                                              '-> RunPod  (chat model + embedding model, over HTTPS)
+#   backup: nightly MySQL dump + uploaded files into ./backups
+#
+# Images are built by GitHub Actions and pulled from GHCR (see ../.github/workflows/deploy.yml).
+# Normal use:  ./scripts/update.sh      First time:  ./scripts/bootstrap.sh      (see DEPLOY.md)
+name: tsheet
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+    logging: *logging
+
+  frontend:
+    image: ghcr.io/${GHCR_OWNER}/tsheet-frontend:${TSHEET_TAG:-latest}
+    restart: unless-stopped
+    expose:
+      - "80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    logging: *logging
+
+  backend:
+    image: ghcr.io/${GHCR_OWNER}/tsheet-backend:${TSHEET_TAG:-latest}
+    restart: unless-stopped
+    # --proxy-headers makes the real visitor IP visible (the rate limiter counts per IP; without it everyone would
+    # share the proxy's address and hit the limit together).
+    command: >
+      uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${BACKEND_WORKERS:-4}
+      --proxy-headers --forwarded-allow-ips=*
+    environment:
+      APP_NAME: Tsheet
+      FRONTEND_URL: https://${DOMAIN}
+      CORS_ORIGINS: https://${DOMAIN}
+      DB_ENGINE: mysql
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_USER: tsheet
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_DATABASE: tsheet
+      MYSQL_POOL_SIZE: ${MYSQL_POOL_SIZE:-10}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      CONNECTOR_SECRET_KEY: ${CONNECTOR_SECRET_KEY}
+      ACTIVATION_CODE_SECRET: ${ACTIVATION_CODE_SECRET}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-1200}
+      UPLOAD_DIR: /app/data/uploads
+      # First-start superuser (only read by scripts.init_db)
+      INIT_SUPERUSER_EMAIL: ${INIT_SUPERUSER_EMAIL:-}
+      INIT_SUPERUSER_PASSWORD: ${INIT_SUPERUSER_PASSWORD:-}
+      # --- AI: document search + answers + insights, all served from RunPod (OpenAI-compatible endpoints) ---
+      RAG_ENABLED: "true"
+      RAG_MILVUS_URI: http://milvus:19530
+      RAG_EMBED_PROVIDER: openai
+      RAG_EMBED_BASE_URL: ${AI_EMBED_BASE_URL:-}
+      RAG_EMBED_MODEL: ${AI_EMBED_MODEL:-BAAI/bge-m3}
+      RAG_EMBED_API_KEY: ${AI_EMBED_API_KEY:-}
+      RAG_EMBED_DIM: ${AI_EMBED_DIM:-1024}
+      RAG_EMBED_TIMEOUT_SECONDS: ${AI_EMBED_TIMEOUT_SECONDS:-120}
+      RAG_LLM_BASE_URL: ${AI_LLM_BASE_URL:-}
+      RAG_LLM_MODEL: ${AI_LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      RAG_LLM_API_KEY: ${AI_LLM_API_KEY:-}
+      RAG_LLM_TIMEOUT_SECONDS: ${AI_LLM_TIMEOUT_SECONDS:-90}
+      INSIGHTS_LLM_BASE_URL: ${AI_LLM_BASE_URL:-}
+      INSIGHTS_LLM_MODEL: ${AI_LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      INSIGHTS_LLM_API_KEY: ${AI_LLM_API_KEY:-}
+      INSIGHTS_LLM_TIMEOUT_SECONDS: ${AI_LLM_TIMEOUT_SECONDS:-90}
+      # If the GPU is down, Insights falls back to the built-in keyword parser instead of failing.
+      INSIGHTS_LLM_FALLBACK_TO_RULES: "true"
+      # Voice dictation (hosted speech-to-text; blank = switched off)
+      STT_PROVIDER: ${STT_PROVIDER:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      # Payments and mail
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-no-reply@example.com}
+    volumes:
+      - app_data:/app/data      # uploaded documents, logos
+    depends_on:
+      mysql:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    expose:
+      - "8000"
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: ${BACKEND_MEM:-4g}
+    logging: *logging
+
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    command: --defaults-extra-file=/etc/mysql/conf.d/tsheet.cnf
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: tsheet
+      MYSQL_USER: tsheet
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: UTC
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/tsheet.cnf:/etc/mysql/conf.d/tsheet.cnf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    stop_grace_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: ${MYSQL_MEM:-5g}
+    logging: *logging
+    # Not published to the host: only containers on this compose network can reach it.
+
+  milvus:
+    image: milvusdb/milvus:v2.5.4
+    restart: unless-stopped
+    command:
+      - bash
+      - -c
+      - |
+        printf 'listen-client-urls: http://0.0.0.0:2379\nadvertise-client-urls: http://0.0.0.0:2379\nquota-backend-bytes: 4294967296\nauto-compaction-mode: revision\nauto-compaction-retention: "1000"\n' > /milvus/configs/embedEtcd.yaml
+        exec milvus run standalone
+    environment:
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      COMMON_STORAGETYPE: local
+    security_opt:
+      - seccomp:unconfined
+    volumes:
+      - milvus_data:/var/lib/milvus
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 20s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: ${MILVUS_MEM:-4g}
+    logging: *logging
+    # Not published to the host: only the backend talks to Milvus.
+
+  backup:
+    image: mysql:8.0
+    restart: unless-stopped
+    entrypoint: ["/bin/bash", "/backup.sh"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-20}   # 20:00 UTC = 01:30 IST
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./backups:/backups
+      - app_data:/app/data:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  mysql_data:
+  milvus_data:
+  app_data:
+  caddy_data:
+  caddy_config:

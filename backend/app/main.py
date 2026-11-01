@@ -22,6 +22,26 @@ from app.gateway.errors import register_exception_handlers
 from app.gateway.middleware import RateLimitMiddleware, RequestIDMiddleware, TimingMiddleware
 from app.routers import assignment_router, billing_router, budget_router, connector_router, task_router, invoice_router, delegation_router, speech_router, organization_router, hierarchy_router, auth, bill_code_router, branding, holidays, documents_router, org_settings_router, leaves, feature_router, insights_router, licensing, notification_settings_router, notifications, projects, reports, role_router, timesheets, users
 
+_leader_lock = None
+
+
+def _is_startup_leader() -> bool:
+    """True in exactly one worker process of this container (an advisory file lock, held until the process exits)."""
+    global _leader_lock
+    try:
+        import fcntl
+        import tempfile
+
+        fh = open(Path(tempfile.gettempdir()) / "tsheet-startup-leader.lock", "w")
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _leader_lock = fh  # keep it open for the life of the process
+        return True
+    except ImportError:  # Windows: single-process development
+        return True
+    except OSError:  # another worker already holds it
+        return False
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Runs scheduled connector imports in the background (see app/services/connector_schedule.py).
@@ -31,7 +51,10 @@ async def lifespan(_app: FastAPI):
 
     from app.services.rag import ingestion
 
-    ingestion.resume_pending()  # document ingestion that was waiting when the server last stopped
+    # Document ingestion that was waiting when the server last stopped. With several uvicorn workers only ONE
+    # of them may resume it, or the same document would be indexed several times.
+    if _is_startup_leader():
+        ingestion.resume_pending()
     stop = connector_schedule.start()
     stop_notify = notification_schedule.start()
     try:

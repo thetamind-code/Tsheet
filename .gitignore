@@ -6,4 +6,7 @@ data/
 *.db
 .DS_Store
 node_modules/
-pricing/My Calc/Tsheet_Estimate_Claude_Assisted - Copy.xlsx
+deploy/.env
+deploy/.deployed_tag
+deploy/.migrations_done
+deploy/backups/

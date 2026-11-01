@@ -1,0 +1,25 @@
+# HTTPS with automatic Let's Encrypt certificates. DOMAIN and ACME_EMAIL come from .env.
+# Point the domain's DNS A record at this server first, and open ports 80 and 443.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	# Upload limit for documents (25 MB by default in the app) plus a little headroom.
+	request_body {
+		max_size 30MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	reverse_proxy frontend:80 {
+		# Long answers and live dictation can be quiet for a while.
+		transport http {
+			read_timeout 300s
+		}
+	}
+}

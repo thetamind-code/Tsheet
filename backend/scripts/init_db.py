@@ -20,9 +20,12 @@ from app.db.database import get_connection
 SCHEMA_DIR = Path(__file__).resolve().parent.parent / "app" / "db"
 
 #SUPERUSER_EMAIL = "super@softstudio.in"
-SUPERUSER_EMAIL = "super@thetamind.com"
-SUPERUSER_PASSWORD = "Password123!"
-SUPERUSER_NAME = "Super User"
+# Production: set INIT_SUPERUSER_EMAIL / INIT_SUPERUSER_PASSWORD so the first account never has the well-known default.
+import os
+
+SUPERUSER_EMAIL = os.environ.get("INIT_SUPERUSER_EMAIL") or "super@thetamind.com"
+SUPERUSER_PASSWORD = os.environ.get("INIT_SUPERUSER_PASSWORD") or "Password123!"
+SUPERUSER_NAME = os.environ.get("INIT_SUPERUSER_NAME") or "Super User"
 
 
 def load_schema() -> str:
@@ -59,7 +62,10 @@ def seed(db):
     print()
     print("Superuser login:")
     print(f"  Email:    {SUPERUSER_EMAIL}")
-    print(f"  Password: {SUPERUSER_PASSWORD}")
+    if os.environ.get("INIT_SUPERUSER_PASSWORD"):
+        print("  Password: (the INIT_SUPERUSER_PASSWORD you set)")
+    else:
+        print(f"  Password: {SUPERUSER_PASSWORD}   <- default; change it straight away")
 
 
 def main():
@@ -68,6 +74,18 @@ def main():
 
     print(f"Initializing schema for DB_ENGINE={settings.DB_ENGINE}...")
     with get_connection() as db:
+        if settings.DB_ENGINE != "sqlite" and "--force" not in sys.argv:
+            # schema_mysql.sql starts by DROPPING every table, so running this against a database that is
+            # already in use would wipe it. Refuse unless the database is empty (or --force is given).
+            try:
+                in_use = db.fetch_one("SELECT id FROM users LIMIT 1")
+            except Exception:
+                in_use = None  # no users table yet: a brand-new database
+            if in_use:
+                print("This database already has users, and the schema script drops every table first.")
+                print("Nothing was changed. To upgrade an existing database run the scripts/migrate_*.py files instead;")
+                print("only add --force if you really mean to erase everything and start over.")
+                return
         db.executescript(load_schema())
         print("Schema created.")
 

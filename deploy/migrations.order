@@ -1,0 +1,7 @@
+# Migrations that must run, in this order, when an EXISTING database is upgraded.
+# update.sh runs every script listed here that is not yet recorded in .migrations_done, then records it.
+# A fresh install (bootstrap.sh) creates the current schema directly and marks all of these as done.
+#
+# When you add a scripts/migrate_*.py to the backend, append its module name here, e.g.:
+#   migrate_bill_code_owner
+# (Scripts listed below the line are the ones added since the first production release.)
