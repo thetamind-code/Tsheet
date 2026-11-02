@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # First start on an EMPTY server: pulls the images, creates the database schema and the first superuser, starts everything.
-# Run once, as the deploy user:   ./scripts/bootstrap.sh
+# Run once, as the deploy user:   bash ./scripts/bootstrap.sh
 . "$(dirname "$0")/_lib.sh"
 
 for v in DOMAIN ACME_EMAIL GHCR_OWNER MYSQL_ROOT_PASSWORD MYSQL_PASSWORD JWT_SECRET_KEY CONNECTOR_SECRET_KEY ACTIVATION_CODE_SECRET INIT_SUPERUSER_EMAIL INIT_SUPERUSER_PASSWORD; do
@@ -34,4 +34,4 @@ wait_healthy frontend 60
 echo
 echo "Up. Open https://$DOMAIN and sign in as $INIT_SUPERUSER_EMAIL."
 echo "Then: set the activation-code secret in use, check AI Search (see runpod/README.md), and take a first backup:"
-echo "  ./scripts/backup-now.sh"
+echo "  bash ./scripts/backup-now.sh"

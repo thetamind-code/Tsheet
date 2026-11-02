@@ -100,4 +100,4 @@ jobs:
           TAG: ${{ needs.images.outputs.tag }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" "${USER_:-deploy}@${HOST}" \
-            "cd /opt/tsheet && git fetch --quiet origin main && git reset --hard origin/main && TSHEET_TAG=${TAG} ./deploy/scripts/update.sh"
+            "cd /opt/tsheet && git fetch --quiet origin main && git reset --hard origin/main && TSHEET_TAG=${TAG} bash ./deploy/scripts/update.sh"

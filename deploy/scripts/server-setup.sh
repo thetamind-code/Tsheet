@@ -77,7 +77,7 @@ Done. Next steps:
      (the private half goes into the repo secret VPS_SSH_KEY).
   2. As the deploy user:  cd $APP_DIR/deploy && cp .env.prod.example .env && nano .env && chmod 600 .env
   3. docker login ghcr.io   (only if the image packages are private; use a token with read:packages)
-  4. ./scripts/bootstrap.sh
+  4. bash ./scripts/bootstrap.sh
   5. Optional hardening once key login works:  disable password SSH in /etc/ssh/sshd_config
      (PasswordAuthentication no, PermitRootLogin prohibit-password) and  systemctl restart ssh
 MSG

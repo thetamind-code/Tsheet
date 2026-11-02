@@ -69,7 +69,7 @@ cd /opt/tsheet/deploy
 cp .env.prod.example .env
 nano .env                       # DOMAIN, GHCR_OWNER, passwords, secrets (openssl rand -hex 32), superuser, AI urls, Razorpay LIVE keys
 chmod 600 .env
-./scripts/bootstrap.sh          # pulls images, creates the schema + first superuser, starts everything
+bash ./scripts/bootstrap.sh          # pulls images, creates the schema + first superuser, starts everything
 ```
 Open `https://<DOMAIN>` and sign in as `INIT_SUPERUSER_EMAIL`. Then: register the first licenses, set pricing
 (`docker compose ... exec backend python -m scripts.set_pricing`), and check **AI powered Search** by uploading a small document.
@@ -84,20 +84,20 @@ Merge to `main`. GitHub Actions builds, then runs `update.sh` on the server, whi
 
 When you add a `scripts/migrate_*.py` to the backend, append its module name (e.g. `migrate_bill_code_owner`) to
 `deploy/migrations.order` in the same commit. A fresh install already has the newest schema and skips them.
-Manual deploy or rollback: `TSHEET_TAG=<12-char commit> ./scripts/update.sh` (tags are shown in the Actions run and `docker images`).
+Manual deploy or rollback: `TSHEET_TAG=<12-char commit> bash ./scripts/update.sh` (tags are shown in the Actions run and `docker images`).
 
 ## 6. Backups and restore
 * Nightly (01:30 IST by default) the `backup` container writes `backups/tsheet-<date>.sql.gz` and `uploads-<date>.tar.gz`, keeping 14 days.
 * **Copy `deploy/backups` off the server** daily: e.g. `rclone sync /opt/tsheet/deploy/backups remote:tsheet-backups` from a cron job
   (Google Drive, S3, Backblaze), plus Hostinger snapshots. A backup on the same disk is not a backup.
-* Now: `./scripts/backup-now.sh`   Restore: `./scripts/restore.sh backups/tsheet-<date>.sql.gz [backups/uploads-<date>.tar.gz]`.
+* Now: `bash ./scripts/backup-now.sh`   Restore: `bash ./scripts/restore.sh backups/tsheet-<date>.sql.gz [backups/uploads-<date>.tar.gz]`.
 * **Test a restore** on a spare machine before you need it. After a restore, re-index documents in AI powered Search (vectors live in Milvus, not in the dump; or snapshot the `milvus_data` volume).
 
 ## 7. Day to day
 | Task | Command (in `/opt/tsheet/deploy`) |
 |---|---|
 | Status | `docker compose -f docker-compose.prod.yml ps` |
-| Logs | `./scripts/logs.sh backend` (or `mysql`, `milvus`, `caddy`) |
+| Logs | `bash ./scripts/logs.sh backend` (or `mysql`, `milvus`, `caddy`) |
 | Restart the API | `docker compose -f docker-compose.prod.yml restart backend` |
 | Disk | `df -h`, `docker system df` (keep under 80%) |
 | Slow queries | `docker compose -f docker-compose.prod.yml exec mysql sh -c 'tail -50 /var/lib/mysql/*-slow.log'` |

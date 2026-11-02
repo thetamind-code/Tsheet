@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy a new version. Called by GitHub Actions (TSHEET_TAG=<commit>), or by hand:   TSHEET_TAG=abc123def456 ./scripts/update.sh
+# Deploy a new version. Called by GitHub Actions (TSHEET_TAG=<commit>), or by hand:   TSHEET_TAG=abc123def456 bash ./scripts/update.sh
 # Steps: back up the database -> pull images -> run new migrations -> restart -> health check -> roll back if unhealthy.
 . "$(dirname "$0")/_lib.sh"
 
@@ -46,6 +46,6 @@ else
   export TSHEET_TAG="$OLD_TAG"
   dc up -d --remove-orphans
   wait_healthy backend 180 || true
-  echo "Rolled back. Database migrations (if any ran) are NOT undone - check the backend logs: ./scripts/logs.sh backend"
+  echo "Rolled back. Database migrations (if any ran) are NOT undone - check the backend logs: bash ./scripts/logs.sh backend"
   exit 1
 fi
