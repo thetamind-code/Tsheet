@@ -47,13 +47,15 @@ MICROSOFT_USERINFO_URL = "https://graph.microsoft.com/oidc/userinfo"
 
 
 def _require_license_seat(db: Database, user: dict) -> None:
-    """Real access-control gate, not cosmetic: everyone except a superuser
-    needs an assigned seat on a registered activation code to log in or
-    refresh their session — see licensing_repo.user_has_seat and the
-    Activation Codes superuser page that assigns seats. A superuser is
-    always exempt: they're the one who assigns everyone else's seats, so
-    gating them too would risk locking the system's own admins out."""
-    if user["role"] == "admin" and bool(user.get("is_superuser")):
+    """Real access-control gate, not cosmetic: managers and employees need an
+    assigned seat on a registered activation code to log in or refresh their
+    session — see licensing_repo.user_has_seat and the Activation Codes page
+    that assigns seats. Every ADMIN (superuser or organization admin) is
+    exempt: an org admin has to be able to sign in on day one to see the
+    license state, buy a license and assign seats to their own people; until
+    the license is active the app only shows them that part (License & Seats,
+    Buy License, Admin Console)."""
+    if user["role"] == "admin":
         return
     if not licensing_repo.user_has_seat(db, user["id"]):
         raise UnauthorizedError(
