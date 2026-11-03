@@ -84,9 +84,51 @@ class Database:
             self._conn.executescript(script)
         else:
             with self._conn.cursor() as cursor:
-                for statement in [s.strip() for s in script.split(";") if s.strip()]:
+                for statement in split_sql(script):
                     cursor.execute(statement)
         self._conn.commit()
+
+
+def split_sql(script: str) -> list[str]:
+    """Splits a SQL script into statements on ';' - but not inside quotes or comments, so a comment such as
+    "-- one row per file; the vectors live elsewhere" can't be cut in half. Comments are dropped."""
+    out: list[str] = []
+    buf: list[str] = []
+    i, n, quote = 0, len(script), None
+    while i < n:
+        c = script[i]
+        if quote:
+            buf.append(c)
+            if c == "\\" and quote != "`" and i + 1 < n:  # backslash escape inside a string
+                buf.append(script[i + 1]); i += 1
+            elif c == quote:
+                quote = None
+        elif c in ("'", '"', "`"):
+            quote = c; buf.append(c)
+        elif c == "-" and script.startswith("--", i) and (i + 2 >= n or script[i + 2] in " \t\r\n"):
+            while i < n and script[i] != "\n":  # line comment: skip to end of line
+                i += 1
+            continue
+        elif c == "#":
+            while i < n and script[i] != "\n":
+                i += 1
+            continue
+        elif c == "/" and script.startswith("/*", i):
+            end = script.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        elif c == ";":
+            stmt = "".join(buf).strip()
+            if stmt:
+                out.append(stmt)
+            buf = []
+        else:
+            buf.append(c)
+        i += 1
+    stmt = "".join(buf).strip()
+    if stmt:
+        out.append(stmt)
+    return out
 
 
 def _new_connection():

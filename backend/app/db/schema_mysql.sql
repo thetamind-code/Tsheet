@@ -560,7 +560,7 @@ CREATE TABLE license_orders (
 -- `expires_at` are never typed in by the superuser — they're decoded from
 -- the code's signed payload when it's registered (see
 -- app/services/activation_code.py and app/services/licensing_service.py's
--- create_activation_code). `expires_at` is an ISO date ("YYYY-MM-DD");
+-- create_activation_code). `expires_at` is an ISO date ("YYYY-MM-DD").
 -- the code grants access through the end of that day.
 -- `code` is VARCHAR(400): a real signed code (prefix + base64 payload +
 -- hex signature) runs well past 100 characters, unlike a short
@@ -817,7 +817,7 @@ CREATE TABLE holidays (
     CONSTRAINT fk_holidays_org FOREIGN KEY (organization_id) REFERENCES organizations (id) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
--- Document knowledge base (Documents menu). One row per uploaded file; the text chunks and their vectors live in Milvus.
+-- Document knowledge base (Documents menu). One row per uploaded file. The text chunks and their vectors live in Milvus.
 CREATE TABLE rag_documents (
     id                  CHAR(36)     NOT NULL,
     organization_id     CHAR(36)     NOT NULL,
