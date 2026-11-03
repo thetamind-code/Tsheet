@@ -306,7 +306,10 @@ export default function App() {
   // the same way (see AppShell's `licenseActive` prop) so this is a
   // defense-in-depth guard, not the only thing stopping a superuser from
   // reaching a locked page.
-  const superuserLocked = isAdmin(currentUser) && licenseActive !== true;
+  // The superuser is never locked out: they run the product (create organizations, issue and activate licenses),
+  // so every menu and page is open to them whether or not a license is active. Plain admins stay locked.
+  const effectiveLicenseActive = isSuperuser(currentUser) ? true : licenseActive;
+  const superuserLocked = isAdmin(currentUser) && !isSuperuser(currentUser) && licenseActive !== true;
   // While locked, only the superuser keeps the Product Management pages (that's
   // how a license gets bought/activated); a plain admin waits on the Console.
   const lockedPageAllowed = (p: Page) =>
@@ -338,7 +341,7 @@ export default function App() {
           <AdminConsolePage
             userName={currentUser.full_name}
             onNavigate={(p) => setPage(p as Page)}
-            licenseActive={licenseActive}
+            licenseActive={effectiveLicenseActive}
             isSuperuser={isSuperuser(currentUser)}
           />
         );
@@ -348,7 +351,7 @@ export default function App() {
           <AdminConsolePage
             userName={currentUser.full_name}
             onNavigate={(p) => setPage(p as Page)}
-            licenseActive={licenseActive}
+            licenseActive={effectiveLicenseActive}
             isSuperuser={isSuperuser(currentUser)}
           />
         );
@@ -461,7 +464,7 @@ export default function App() {
       role={role}
       isSuperuser={isSuperuser(currentUser)}
       isAdmin={isAdmin(currentUser)}
-      licenseActive={licenseActive}
+      licenseActive={effectiveLicenseActive}
       userId={currentUser.id}
       userName={currentUser.full_name}
       currentPage={page}
