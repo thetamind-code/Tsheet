@@ -310,7 +310,7 @@ export default function App() {
   // While locked, only the superuser keeps the Product Management pages (that's
   // how a license gets bought/activated); a plain admin waits on the Console.
   const lockedPageAllowed = (p: Page) =>
-    p === "activation-codes" || p === "pricing" || (isSuperuser(currentUser) && (p === "feature-management" || p === "branding" || p === "holidays"));
+    p === "activation-codes" || p === "pricing" || (isSuperuser(currentUser) && (p === "organizations" || p === "feature-management" || p === "branding" || p === "holidays"));
 
   function renderPage() {
     // A page whose module is switched off for this organization (reached by a stale link, say).

@@ -140,7 +140,7 @@ const SU = {
 } satisfies Record<string, NavEntry>;
 
 // Locked state (no active license): only what is needed to buy/activate one.
-const productManagement: NavGroup = { heading: "Product Management", items: [SU.license, SU.activation, SU.features, SU.branding, SU.holidays] };
+const productManagement: NavGroup = { heading: "Product Management", items: [SU.organizations, SU.license, SU.activation, SU.features, SU.branding, SU.holidays] };
 
 // Admin and superuser menus share one layout: People, Projects & work, Money,
 // Insights, Org setup. The superuser swaps License & Seats for the product
