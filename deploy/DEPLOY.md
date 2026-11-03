@@ -71,8 +71,8 @@ nano .env                       # DOMAIN, GHCR_OWNER, passwords, secrets (openss
 chmod 600 .env
 bash ./scripts/bootstrap.sh          # pulls images, creates the schema + first superuser, starts everything
 ```
-Open `https://<DOMAIN>` and sign in as `INIT_SUPERUSER_EMAIL`. Then: register the first licenses, set pricing
-(`docker compose ... exec backend python -m scripts.set_pricing`), and check **AI powered Search** by uploading a small document.
+Open `https://<DOMAIN>` and sign in as `INIT_SUPERUSER_EMAIL`. Plans, prices and the feature catalogue are loaded by `bootstrap.sh` (`scripts/seed.sh`; prices come from
+`backend/scripts/set_pricing.py` - edit that file and run `bash ./scripts/seed.sh` again to change them). Then create the first organization, register licenses, and check **AI powered Search** by uploading a small document.
 `ACTIVATION_CODE_SECRET` must match whatever signs your activation codes.
 
 ## 5. Every release

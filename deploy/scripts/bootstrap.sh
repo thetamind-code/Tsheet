@@ -23,6 +23,9 @@ wait_healthy milvus 240
 echo "== Creating tables and the first superuser (only works on an empty database)"
 dc run --rm --no-deps backend python -m scripts.init_db
 
+echo "== Loading license plans, prices and feature catalogue"
+bash "$DEPLOY_DIR/scripts/seed.sh"
+
 # A fresh schema already includes everything; mark the listed migrations as applied.
 grep -vE '^\s*(#|$)' migrations.order > .migrations_done 2>/dev/null || : > .migrations_done
 echo "$TSHEET_TAG" > "$TAG_FILE"
