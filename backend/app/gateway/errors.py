@@ -87,14 +87,33 @@ def _cors_headers_for(request: Request) -> dict:
     return {}
 
 
-def _envelope(request: Request, code: str, message: str) -> dict:
-    return {
-        "error": {
-            "code": code,
-            "message": message,
-            "request_id": getattr(request.state, "request_id", None),
-        }
+def _envelope(request: Request, code: str, message: str, details=None) -> dict:
+    body = {
+        "code": code,
+        "message": message,
+        "request_id": getattr(request.state, "request_id", None),
     }
+    if details is not None:
+        body["details"] = details
+    return {"error": body}
+
+
+def _readable_validation(errors: list) -> str:
+    """Turn Pydantic's error list into one sentence a person can read,
+    e.g. "Password: Password must include at least one uppercase letter."
+    (The frontend used to receive the raw list and show "[object Object]".)"""
+    parts: list[str] = []
+    for err in errors:
+        msg = str(err.get("msg", "Invalid value"))
+        if msg.lower().startswith("value error, "):
+            msg = msg[len("value error, "):]
+        loc = [str(x) for x in err.get("loc", ()) if x not in ("body", "query", "path") and not isinstance(x, int)]
+        field = loc[-1].replace("_", " ").capitalize() if loc else ""
+        # Our password-policy messages already name the field, so don't repeat it.
+        text = msg if (not field or msg.lower().startswith(field.lower())) else f"{field}: {msg}"
+        if text not in parts:
+            parts.append(text)
+    return " ".join(parts) or "Some of the details you entered are not valid."
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -123,7 +142,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         errors = [{k: v for k, v in err.items() if k != "ctx"} for err in exc.errors()]
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            content=_envelope(request, "VALIDATION_ERROR", errors),
+            content=_envelope(request, "VALIDATION_ERROR", _readable_validation(errors), details=errors),
         )
 
     @app.exception_handler(Exception)

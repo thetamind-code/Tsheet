@@ -276,6 +276,27 @@ export const tokenStore = {
 
 // -------------------------------------------------------------- Errors ---
 
+/** Always returns a human-readable string, even if the server sent a list of
+ *  validation errors or an object (which used to show up as "[object Object]"). */
+export function apiMessage(err: any, fallback: string): string {
+  const m = err?.message;
+  if (typeof m === "string") return m || fallback;
+  if (Array.isArray(m)) {
+    const parts: string[] = [];
+    for (const e of m) {
+      let msg = typeof e === "string" ? e : String(e?.msg ?? "Invalid value");
+      msg = msg.replace(/^value error,\s*/i, "");
+      const loc: string[] = Array.isArray(e?.loc) ? e.loc.filter((x: unknown) => typeof x === "string" && !["body", "query", "path"].includes(x as string)) : [];
+      const field = loc.length ? loc[loc.length - 1].replace(/_/g, " ").replace(/^./, (c: string) => c.toUpperCase()) : "";
+      const text = !field || msg.toLowerCase().startsWith(field.toLowerCase()) ? msg : `${field}: ${msg}`;
+      if (!parts.includes(text)) parts.push(text);
+    }
+    return parts.join(" ") || fallback;
+  }
+  if (m && typeof m === "object") return typeof (m as any).message === "string" ? (m as any).message : fallback;
+  return fallback;
+}
+
 export class ApiError extends Error {
   code: string;
   status: number;
@@ -365,7 +386,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   if (!res.ok) {
     const err = data?.error ?? {};
-    throw new ApiError(err.message || res.statusText, err.code || "HTTP_ERROR", res.status, err.request_id);
+    throw new ApiError(apiMessage(err, res.statusText), err.code || "HTTP_ERROR", res.status, err.request_id);
   }
 
   return data as T;
@@ -399,7 +420,7 @@ async function uploadFile<T>(path: string, form: FormData, _retried = false): Pr
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = data?.error ?? {};
-    throw new ApiError(err.message || res.statusText, err.code || "HTTP_ERROR", res.status, err.request_id);
+    throw new ApiError(apiMessage(err, res.statusText), err.code || "HTTP_ERROR", res.status, err.request_id);
   }
   return data as T;
 }
@@ -506,7 +527,7 @@ async function downloadBlob(path: string, _retried = false): Promise<Blob> {
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     const err = data?.error ?? {};
-    throw new ApiError(err.message || res.statusText, err.code || "HTTP_ERROR", res.status, err.request_id);
+    throw new ApiError(apiMessage(err, res.statusText), err.code || "HTTP_ERROR", res.status, err.request_id);
   }
   return res.blob();
 }
@@ -525,7 +546,7 @@ async function postForBlob(path: string, body: unknown, _retried = false): Promi
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     const err = data?.error ?? {};
-    throw new ApiError(err.message || res.statusText, err.code || "HTTP_ERROR", res.status, err.request_id);
+    throw new ApiError(apiMessage(err, res.statusText), err.code || "HTTP_ERROR", res.status, err.request_id);
   }
   return res.blob();
 }
