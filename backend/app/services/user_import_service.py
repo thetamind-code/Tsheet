@@ -26,6 +26,7 @@ from app.db.database import Database
 from app.gateway.errors import AppError, ConflictError, NotFoundError
 from app.models.user import UserCreatedOut, UserImportOut, UserImportRowResult, UserOut
 from app.repositories import user_repo
+from app.services import org_scope
 
 MAX_IMPORT_ROWS = 500
 MAX_IMPORT_BYTES = 2 * 1024 * 1024
@@ -55,15 +56,28 @@ def generate_temp_password(length: int = 14) -> str:
             continue
 
 
-def _resolve_manager(db: Database, manager_id: Optional[str] = None, manager_email: Optional[str] = None) -> Optional[str]:
+def _resolve_manager(
+    db: Database,
+    manager_id: Optional[str] = None,
+    manager_email: Optional[str] = None,
+    actor: Optional[dict] = None,
+) -> str:
+    """Who the new person reports to is required: it is also how they get their organization. The boss can be a
+    Manager or an Admin (never the superuser). An org Admin can only pick people of their own organization."""
     if manager_id:
         mgr = user_repo.get_by_id(db, manager_id)
     elif manager_email:
         mgr = user_repo.get_by_email_ci(db, manager_email)
     else:
-        return None
-    if not mgr or mgr["role"] != "manager":
-        raise NotFoundError("Manager not found — they must be an existing user with the Manager role.")
+        raise AppError("Choose who this person reports to (a Manager or an Admin).",
+                       code="VALIDATION_ERROR", status_code=422)
+    if not mgr or mgr["role"] not in ("manager", "admin") or mgr.get("is_superuser"):
+        raise NotFoundError("Reports-to person not found. They must be an existing user with the Manager or Admin role.")
+    if actor is not None:
+        try:
+            org_scope.ensure_user(db, actor, mgr["id"])
+        except NotFoundError:
+            raise NotFoundError("Reports-to person not found in your organization.")
     return mgr["id"]
 
 
@@ -76,11 +90,12 @@ def create_user(
     manager_id: Optional[str] = None,
     manager_email: Optional[str] = None,
     password: Optional[str] = None,
+    actor: Optional[dict] = None,
 ) -> UserCreatedOut:
     email = email.strip()
     if user_repo.get_by_email_ci(db, email):
         raise ConflictError("An account with this email already exists.")
-    resolved_manager = _resolve_manager(db, manager_id, manager_email)
+    resolved_manager = _resolve_manager(db, manager_id, manager_email, actor)
     temp_password = None
     if not password:
         password = temp_password = generate_temp_password()
@@ -103,7 +118,7 @@ def build_template() -> bytes:
     ws = wb.active
     ws.title = "Users"
     ws.append(TEMPLATE_HEADERS)
-    ws.append(["Jane Doe", "jane.doe@example.com", "employee", "", ""])  # example row — delete or overwrite
+    ws.append(["Jane Doe", "jane.doe@example.com", "employee", "manager@example.com", ""])  # example row — delete or overwrite
 
     head_fill = PatternFill("solid", fgColor="1F3558")
     for cell in ws[1]:
@@ -127,7 +142,7 @@ def build_template() -> bytes:
         ("1. Fill one user per row on the 'Users' sheet. The grey example row can be overwritten or deleted.", False),
         ("2. Full Name and Email are required.", False),
         ("3. Role: 'employee' or 'manager'. Leave blank for employee.", False),
-        ("4. Manager Email (optional): the email of an EXISTING manager this person reports to.", False),
+        ("4. Manager Email (required): the email of an EXISTING Manager or Admin this person reports to.", False),
         ("5. Password (optional): leave blank and a strong temporary password is generated for you.", False),
         ("   If you do set one: at least 10 characters with upper & lower case, a number and a symbol.", False),
         (f"6. Up to {MAX_IMPORT_ROWS} users per file. Save as .xlsx and upload it on the Assign Role page.", False),
@@ -150,7 +165,7 @@ def _cell(v) -> str:
     return "" if v is None else str(v).strip()
 
 
-def import_users(db: Database, data: bytes) -> UserImportOut:
+def import_users(db: Database, data: bytes, actor: Optional[dict] = None) -> UserImportOut:
     if len(data) > MAX_IMPORT_BYTES:
         raise AppError("That file is too large (2 MB max).", code="FILE_TOO_LARGE", status_code=413)
     try:
@@ -201,6 +216,8 @@ def import_users(db: Database, data: bytes) -> UserImportOut:
                 raise ValueError("That isn't a valid email address.")
             if role not in ("employee", "manager"):
                 raise ValueError("Role must be 'employee' or 'manager'.")
+            if not mgr_email:
+                raise ValueError("Manager Email is required: the Manager or Admin this person reports to.")
             if email.lower() in seen:
                 raise ValueError("This email appears more than once in the file.")
             if password:
@@ -212,6 +229,7 @@ def import_users(db: Database, data: bytes) -> UserImportOut:
                 role=role,
                 manager_email=mgr_email or None,
                 password=password or None,
+                actor=actor,
             )
             seen.add(email.lower())
             out.status = "created"

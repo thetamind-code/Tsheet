@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { StatusBadge, PlusIcon, XIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "../lib/ui";
-import { ApiError, assignmentsApi, projectsApi, tasksApi, timesheetsApi, type AssignmentOut, type ProjectOut, type TaskOut, type TimesheetOut } from "../lib/api";
+import { ApiError, assignmentsApi, holidaysApi, leavesApi, type LeaveRequestOut, projectsApi, tasksApi, timesheetsApi, type AssignmentOut, type ProjectOut, type TaskOut, type TimesheetOut } from "../lib/api";
 import { addWeeks, DAY_LABELS, formatWeekRange, startOfWeek, toISODate, weekDatesFrom } from "../lib/dates";
 import { formatHours } from "../lib/format";
 import VoiceInputButton from "./VoiceInputButton";
@@ -67,6 +67,55 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
   const [toast, setToast] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [apiError, setApiError] = useState<string | null>(null);
+  // Organization holidays falling in the visible week (date -> name).
+  const [holidayMap, setHolidayMap] = useState<Record<string, string>>({});
+
+  // Approved leave in the visible week (date -> description); full days lock the cell.
+  const [leaveMap, setLeaveMap] = useState<Record<string, { label: string; full: boolean }>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    leavesApi
+      .list(weekDates[0], weekDates[6])
+      .then((res) => {
+        if (cancelled) return;
+        const m: Record<string, { label: string; full: boolean }> = {};
+        (res as LeaveRequestOut[])
+          .filter((l) => l.status === "approved")
+          .forEach((l) => {
+            weekDates.forEach((d) => {
+              if (d >= l.from_date && d <= l.to_date) {
+                const part = l.day_part === "full" ? "" : l.day_part === "first" ? " (first half)" : " (second half)";
+                m[d] = { label: `${l.leave_type[0].toUpperCase()}${l.leave_type.slice(1)} leave${part}`, full: l.day_part === "full" };
+              }
+            });
+          });
+        setLeaveMap(m);
+      })
+      .catch(() => { if (!cancelled) setLeaveMap({}); });
+    return () => { cancelled = true; };
+  }, [weekDates]);
+
+  useEffect(() => {
+    let cancelled = false;
+    holidaysApi
+      .list(weekDates[0], weekDates[6])
+      .then((res) => {
+        if (cancelled) return;
+        const m: Record<string, string> = {};
+        res.holidays.forEach((h) => { m[h.date] = h.name; });
+        setHolidayMap(m);
+      })
+      .catch(() => { if (!cancelled) setHolidayMap({}); });
+    return () => { cancelled = true; };
+  }, [weekDates]);
+
+  // Empty (no-hours) rows per week, so adding a task row isn't lost on save/reload or week change.
+  const pendingRows = useRef<Record<string, Row[]>>({});
+  const rowsWeek = useRef<string | null>(null);
+  useEffect(() => {
+    if (rowsWeek.current) pendingRows.current[rowsWeek.current] = rows.filter((x) => x.hours.every((h) => h.trim() === ""));
+  }, [rows]);
 
   function reload() {
     return Promise.all([timesheetsApi.listMine(), projectsApi.list({ mine: true }), assignmentsApi.mine(), tasksApi.mine().catch(() => [] as TaskOut[])])
@@ -93,7 +142,17 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
     const current = allTimesheets.find((t) => t.week_start_date === weekStart) ?? null;
     setTimesheetId(current?.id ?? null);
     setStatus(current?.status ?? "draft");
-    setRows(rowsFromTimesheet(current, weekDatesFrom(weekStart)));
+    const loaded = rowsFromTimesheet(current, weekDatesFrom(weekStart));
+    // Rows the user added (project/task) but hasn't entered hours on aren't saved
+    // by the server — keep them so a task doesn't vanish until it's really removed.
+    const rowKey = (x: Row) => `${x.projectId}|${x.taskId ?? `n:${x.task}`}`;
+    const loadedKeys = new Set(loaded.map(rowKey));
+    const canEdit = !current || current.status === "draft" || current.status === "rejected";
+    const extra = canEdit
+      ? (pendingRows.current[weekStart] ?? []).filter((x) => !loadedKeys.has(rowKey(x)))
+      : [];
+    rowsWeek.current = weekStart;
+    setRows([...loaded, ...extra]);
     setEmployeeComment(current?.employee_comment ?? "");
     setRejectionReason(current?.rejection_reason ?? null);
     setErrors({});
@@ -346,11 +405,24 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
                 <th className="text-left text-[11px] font-semibold text-ink-soft px-3 py-3 uppercase tracking-wide w-[12%]">
                   Bill Code
                 </th>
-                {DAY_LABELS.map((d) => (
-                  <th key={d} className="text-center text-[11px] font-semibold text-ink-soft px-1 py-3 uppercase tracking-wide">
-                    {d}
-                  </th>
-                ))}
+                {DAY_LABELS.map((d, di) => {
+                  const hol = holidayMap[weekDates[di]];
+                  const dt = new Date(weekDates[di] + "T00:00:00");
+                  return (
+                    <th
+                      key={d}
+                      title={hol ? `Holiday: ${hol}` : undefined}
+                      className={`text-center text-[11px] font-semibold px-1 py-2 uppercase tracking-wide ${
+                        hol ? "bg-emerald-50 text-emerald-700" : "text-ink-soft"
+                      }`}
+                    >
+                      <span className="block">{d}</span>
+                      <span className="block text-[11px] font-mono font-normal normal-case tabular-nums">
+                        {dt.getDate()} {dt.toLocaleString("en-US", { month: "short" })}
+                      </span>
+                    </th>
+                  );
+                })}
                 <th className="text-center text-[11px] font-semibold text-ink-soft px-3 py-3 uppercase tracking-wide">Total</th>
                 <th className="w-10" />
               </tr>
@@ -393,17 +465,29 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
                   {row.hours.map((h, di) => {
                     const key = `${ri}-${di}`;
                     const allowed = dayAllowed(row.projectId, weekDates[di]);
-                    const outOfRange = !allowed && h.trim() !== "" && parseFloat(h) > 0;
+                    const holiday = holidayMap[weekDates[di]];
+                    const leave = leaveMap[weekDates[di]];
+                    const leaveLocked = !!leave?.full;
+                    const outOfRange = !allowed && !leaveLocked && h.trim() !== "" && parseFloat(h) > 0;
                     const hasError = !!errors[key] || outOfRange;
                     return (
-                      <td key={di} className="px-1 py-2.5 text-center">
+                      <td key={di} title={leave ? `Approved ${leave.label}${leaveLocked ? " — hours can't be logged" : ""}` : holiday ? `Holiday: ${holiday}` : undefined} className={`px-1 py-2.5 text-center ${holiday ? "bg-emerald-50" : ""}`}>
                         <input
                           value={h}
                           onChange={(e) => updateHour(ri, di, e.target.value)}
-                          disabled={!editable || (!allowed && !outOfRange)}
-                          title={allowed ? undefined : "Outside your assignment dates for this project"}
+                          disabled={!editable || leaveLocked || (!allowed && !outOfRange)}
+                          readOnly={leaveLocked}
+                          title={
+                            leave
+                              ? `Approved ${leave.label}${leaveLocked ? " — hours can't be logged" : ""}`
+                              : holiday
+                              ? `Holiday: ${holiday}`
+                              : allowed ? undefined : "Outside your assignment dates for this project"
+                          }
                           className={`w-11 h-8 text-center text-sm font-mono tabular-nums rounded-sm border outline-none transition-colors ${
-                            hasError
+                            leaveLocked
+                              ? "border-line bg-line/40 text-ink-faint cursor-not-allowed"
+                              : hasError
                               ? "border-danger text-danger bg-danger-bg"
                               : "border-line text-ink focus:border-primary bg-paper disabled:opacity-60 disabled:bg-line/40 disabled:cursor-not-allowed"
                           }`}

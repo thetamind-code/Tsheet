@@ -185,7 +185,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
 
   return (
     <div className="space-y-4">
-    <CreateUserPanel managers={managers} onCreated={reload} />
+    <CreateUserPanel managers={reportTargets} onCreated={reload} />
     <Panel
       title="Assign Access Level"
       subtitle="Change a user's access level (Employee, Manager, Admin) or choose who each employee or manager reports to."
@@ -453,7 +453,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
           {editing.auth_provider !== "local" && (
             <p className="mt-1 text-[11px] text-ink-faint">This account signs in with Google/Microsoft, so the email can't be changed.</p>
           )}
-          {canGrantAdmin && editing.auth_provider === "local" && (
+          {editing.auth_provider === "local" && (canGrantAdmin || editing.role !== "admin") && (
             <div className="mt-5 pt-4 border-t border-line">
               <label className="block text-xs font-semibold uppercase tracking-wide text-ink-soft mb-1" htmlFor="reset-pw">
                 Reset password

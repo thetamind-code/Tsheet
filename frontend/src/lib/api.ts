@@ -25,7 +25,7 @@ export interface User {
   is_active?: boolean; // false = disabled: can't sign in
   role_id?: string | null; // custom role label, if any (see rolesApi)
   organization_id?: string | null; // the one organization an Admin is tied to (set by the superuser)
-  auth_provider: "local" | "google" | "microsoft";
+  auth_provider: "local" | "google" | "microsoft" | "apple";
   created_at: string;
   updated_at: string;
 }
@@ -451,7 +451,7 @@ export const brandingApi = {
  * to this app with tokens in the URL fragment (see App.tsx's bootstrap
  * effect and the backend's oauth_success_redirect).
  */
-export function oauthStartUrl(provider: "google" | "microsoft"): string {
+export function oauthStartUrl(provider: "google" | "microsoft" | "apple"): string {
   return `${API_BASE}/auth/${provider}/login`;
 }
 
@@ -492,6 +492,9 @@ export const authApi = {
 export interface UserCreatedOut {
   user: User;
   temporary_password: string | null;
+  /** Set only when a seat was requested. */
+  license_assigned?: boolean | null;
+  license_message?: string | null;
 }
 
 export interface UserImportRowResult {
@@ -559,7 +562,7 @@ export const usersApi = {
   get: (userId: string) => request<User>(`/users/${userId}`),
   // Superuser only. `password` blank/omitted → the server generates a
   // temporary one and returns it once in `temporary_password`.
-  create: (payload: { email: string; full_name: string; role: "employee" | "manager"; manager_id?: string | null; password?: string }) =>
+  create: (payload: { email: string; full_name: string; role: "employee" | "manager"; manager_id?: string | null; password?: string; assign_license?: boolean }) =>
     request<UserCreatedOut>("/users", { method: "POST", body: payload }),
   importTemplate: () => downloadBlob("/users/import-template"),
   importXlsx: (file: File) => {
@@ -1794,6 +1797,19 @@ export const holidaysApi = {
     request<{ country: string | null; holidays: HolidayOut[] }>("/holidays", { query: { from, to } }),
 };
 // Org Settings (superuser): per organization.
+/** Live USD exchange rate for one currency (1 USD = per_usd <currency>). */
+export interface FxRate {
+  base: "USD";
+  currency: string;
+  per_usd: number;
+  usd_per_unit: number;
+  as_of: string | null;
+  next_update: string | null;
+  stale: boolean;
+  source: string;
+  source_url: string;
+}
+
 export const orgSettingsApi = {
   get: (orgId: string, year: number) => request<OrgSettings>(`/org-settings/${orgId}`, { query: { year } }),
   save: (orgId: string, country: string | null, currency: string | null) =>
@@ -1802,7 +1818,10 @@ export const orgSettingsApi = {
   addHoliday: (orgId: string, date: string, name: string) => request<HolidayOut>(`/org-settings/${orgId}/holidays`, { method: "POST", body: { date, name } }),
   editHoliday: (orgId: string, id: string, fields: { date?: string; name?: string }) =>
     request<HolidayOut>(`/org-settings/${orgId}/holidays/${id}`, { method: "PATCH", body: fields }),
-  holidayTemplate: (orgId: string) => downloadBlob(`/org-settings/${orgId}/holidays-template`),
+  holidayTemplate: (orgId: string, year?: number) =>
+    downloadBlob(`/org-settings/${orgId}/holidays-template${year ? `?year=${year}` : ""}`),
+  fxRate: (orgId: string, currency: string) =>
+    request<FxRate>(`/org-settings/${orgId}/fx-rate`, { query: { currency } }),
   previewHolidays: (orgId: string, file: File) => {
     const form = new FormData();
     form.append("file", file);

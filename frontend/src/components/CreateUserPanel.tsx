@@ -39,7 +39,7 @@ export default function CreateUserPanel({ managers, onCreated }: { managers: Use
   return (
     <Panel
       title="Create user"
-      subtitle="Add one person, or import many at once from a spreadsheet. New users need a license seat before they can sign in."
+      subtitle="Add one person, or import many at once from a spreadsheet. New users need a license seat before they can sign in (it can be assigned as they are created)."
       right={
         <div className="flex gap-1">
           {(["single", "bulk"] as Mode[]).map((m) => (
@@ -69,12 +69,13 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
   const [role, setRole] = useState<"employee" | "manager">("employee");
   const [managerId, setManagerId] = useState("");
   const [password, setPassword] = useState("");
+  const [assignLicense, setAssignLicense] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ name: string; email: string; tempPassword: string | null } | null>(null);
+  const [done, setDone] = useState<{ name: string; email: string; tempPassword: string | null; license: { ok: boolean; message: string } | null } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const valid = fullName.trim() && /^\S+@\S+\.\S+$/.test(email.trim());
+  const valid = fullName.trim() && /^\S+@\S+\.\S+$/.test(email.trim()) && !!managerId;
 
   async function submit() {
     if (!valid) return;
@@ -86,10 +87,16 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
         full_name: fullName.trim(),
         email: email.trim(),
         role,
-        manager_id: role === "employee" && managerId ? managerId : null,
+        manager_id: managerId,
         password: password || undefined,
+        assign_license: assignLicense,
       });
-      setDone({ name: res.user.full_name, email: res.user.email, tempPassword: res.temporary_password });
+      setDone({
+        name: res.user.full_name,
+        email: res.user.email,
+        tempPassword: res.temporary_password,
+        license: res.license_message ? { ok: !!res.license_assigned, message: res.license_message } : null,
+      });
       setFullName("");
       setEmail("");
       setRole("employee");
@@ -135,20 +142,25 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
           </select>
         </div>
         <div>
-          <label className={label}>Reports to</label>
+          <label className={label}>Reports to *</label>
           <select
             value={managerId}
             onChange={(e) => setManagerId(e.target.value)}
-            disabled={role !== "employee"}
-            className={`${input} disabled:opacity-50`}
+            required
+            aria-required="true"
+            className={input}
           >
-            <option value="">No manager</option>
+            <option value="">Select a Manager or Admin…</option>
             {managers.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.full_name}
+                {m.role === "admin" ? " (Admin)" : ""}
               </option>
             ))}
           </select>
+          {managers.length === 0 && (
+            <p className="mt-1 text-[11px] text-warning">There is no Manager or Admin to choose from yet.</p>
+          )}
         </div>
         <div className="sm:col-span-2">
           <label className={label}>Password (optional)</label>
@@ -161,6 +173,20 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
             className={`${input} font-mono`}
           />
         </div>
+        <label className="sm:col-span-2 flex items-start gap-2 text-sm text-ink cursor-pointer">
+          <input
+            type="checkbox"
+            checked={assignLicense}
+            onChange={(e) => setAssignLicense(e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-primary"
+          />
+          <span>
+            Assign a license seat now
+            <span className="block text-[11px] text-ink-soft">
+              Only if your organization has a valid license with a free seat; otherwise the user is created without one.
+            </span>
+          </span>
+        </label>
       </div>
 
       <div className="flex items-center gap-3">
@@ -189,7 +215,10 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
               </button>
             </div>
           ) : (
-            <p className="text-xs text-ink-soft">They can sign in with the password you set, once they have a license seat.</p>
+            <p className="text-xs text-ink-soft">They can sign in with the password you set{done.license?.ok ? "." : ", once they have a license seat."}</p>
+          )}
+          {done.license && (
+            <p className={`text-xs font-medium ${done.license.ok ? "text-success" : "text-warning"}`}>{done.license.message}</p>
           )}
         </div>
       )}
@@ -251,7 +280,7 @@ function BulkImport({ onCreated }: { onCreated: () => void }) {
             Download template (.xlsx)
           </button>
         </li>
-        <li>Columns: Full Name and Email are required; Role, Manager Email and Password are optional (blank passwords are generated).</li>
+        <li>Columns: Full Name, Email and Manager Email (the Manager or Admin they report to) are required; Role and Password are optional (blank passwords are generated).</li>
         <li>Upload the saved file below — up to 500 users at a time.</li>
       </ol>
 

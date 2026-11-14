@@ -28,7 +28,7 @@ class UserOut(BaseModel):
     role_id: Optional[str] = None  # custom role label, if any — see app/models/role.py
     organization_id: Optional[str] = None  # the one organization an Admin is tied to (set by the superuser)
     is_active: bool = True
-    auth_provider: Literal["local", "google", "microsoft"]
+    auth_provider: Literal["local", "google", "microsoft", "apple"]
     created_at: datetime
     updated_at: datetime
 
@@ -98,6 +98,8 @@ class UserCreate(BaseModel):
     role: PromotableRole = "employee"
     manager_id: Optional[str] = None
     password: Optional[str] = None
+    # Also give the new person a license seat right away (only if a valid license with a free seat exists).
+    assign_license: bool = False
 
     @field_validator("password")
     @classmethod
@@ -111,6 +113,9 @@ class UserCreatedOut(BaseModel):
     user: UserOut
     # Only set when the server generated the password; shown once, never stored in plain text.
     temporary_password: Optional[str] = None
+    # Only filled when a seat was asked for: whether it was assigned, and a human-readable outcome.
+    license_assigned: Optional[bool] = None
+    license_message: Optional[str] = None
 
 
 class UserImportRowResult(BaseModel):

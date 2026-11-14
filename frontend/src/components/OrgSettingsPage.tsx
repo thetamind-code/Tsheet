@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError, orgSettingsApi, organizationsApi, type OrganizationOut, type OrgSettings } from "../lib/api";
+import { ApiError, orgSettingsApi, organizationsApi, type FxRate, type HolidayImportPreview, type OrganizationOut, type OrgSettings } from "../lib/api";
 import { Panel } from "../lib/ui";
 
 const regionName = (code: string) => {
@@ -24,6 +24,39 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
   const [busy, setBusy] = useState(false);
   const [date, setDate] = useState("");
   const [name, setName] = useState("");
+  // editing one holiday
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editDate, setEditDate] = useState("");
+  const [editName, setEditName] = useState("");
+  // .xlsx import: the chosen file and its preview
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<HolidayImportPreview | null>(null);
+
+  async function chooseFile(f: File | null) {
+    setFile(f);
+    setPreview(null);
+    if (!f) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      setPreview(await orgSettingsApi.previewHolidays(orgId, f));
+    } catch (e) {
+      setFile(null);
+      setMsg({ ok: false, text: e instanceof ApiError ? e.message : "Couldn't read that file." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function downloadTemplate() {
+    const blob = await orgSettingsApi.holidayTemplate(orgId, year);
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement("a"), { href: url, download: `holidays-template-${year}.xlsx` });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 
   useEffect(() => {
     // the superuser sees every organization; an admin only the one they belong to
@@ -67,10 +100,12 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
 
   return (
     <div className="max-w-3xl mx-auto space-y-5">
-      <p className="text-sm text-ink-soft">
-        Settings are kept per organization: its country decides which national holidays appear on its Leave Calendars,
-        and its currency is the default for its projects' billing.
-      </p>
+      {isSuperuser && (
+        <p className="text-sm text-ink-soft">
+          Settings are kept per organization: its country decides which national holidays appear on its Leave Calendars,
+          and its currency is the default for its projects' billing.
+        </p>
+      )}
       {msg && <p className={`text-sm ${msg.ok ? "text-success" : "text-danger"}`}>{msg.text}</p>}
       {orgs && orgs.length === 0 && <p className="text-sm text-ink-soft">No organization is set up for you yet.</p>}
 
@@ -104,6 +139,7 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
                   </select>
                 </label>
               </div>
+              <FxCard orgId={orgId} currency={currency || "INR"} />
               {countries.length === 0 && (
                 <p className="text-xs text-warning">The server's holiday calendar isn't installed (pip install holidays).</p>
               )}
@@ -121,8 +157,8 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
             <Panel
               title={`${data.organization_name}: ${regionName(data.country)} holidays`}
               right={
-                <div className="flex items-center gap-2">
-                  <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="rounded-md border border-line bg-surface px-2 py-1 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select aria-label="Year" value={year} onChange={(e) => setYear(Number(e.target.value))} className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm">
                     {[thisYear - 1, thisYear, thisYear + 1, thisYear + 2].map((y) => <option key={y} value={y}>{y}</option>)}
                   </select>
                   <button
@@ -132,14 +168,52 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
                   >
                     Load {year} holidays
                   </button>
+                  <label className={`cursor-pointer rounded-md border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink hover:bg-paper ${busy ? "opacity-50 pointer-events-none" : ""}`}>
+                    Import .xlsx
+                    <input type="file" accept=".xlsx" className="hidden" disabled={busy}
+                      onChange={(e) => { void chooseFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+                  </label>
                 </div>
               }
             >
               <div className="p-5 space-y-4">
                 <p className="text-xs text-ink-soft">
-                  "Load" fills in the official national holidays for the year (save the country first if you just changed it).
-                  Remove ones this organization doesn't observe, or add its own.
+                  <span className="font-medium text-ink">Load</span> adds the official national holidays for the year (save the country first if you just changed it).{" "}
+                  <span className="font-medium text-ink">Import .xlsx</span> adds or renames holidays from a spreadsheet with the columns Date and Holiday Name.{" "}
+                  <button type="button" onClick={() => void downloadTemplate()} className="font-medium text-ink underline hover:text-primary">
+                    Download the {year} template
+                  </button>{" "}
+                  (pre-filled with this organization's {year} holidays, ready to edit and upload). You'll see a preview before anything is saved.
                 </p>
+                {preview && file && (
+                  <div className="rounded-md border border-line p-4 space-y-3">
+                    <p className="text-sm text-ink">
+                      <span className="font-medium">{file.name}</span>: {preview.new} new, {preview.update} to rename
+                      {preview.problems > 0 && <span className="text-danger">, {preview.problems} with problems (skipped)</span>}
+                    </p>
+                    {preview.problems > 0 && (
+                      <ul className="text-xs text-danger space-y-0.5">
+                        {preview.rows.filter((r) => r.status === "error").slice(0, 10).map((r) => (
+                          <li key={r.row}>Row {r.row}: {r.error}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="flex gap-2">
+                      <button
+                        disabled={busy || preview.new + preview.update === 0}
+                        onClick={() => void run(async () => {
+                          const r = await orgSettingsApi.importHolidays(orgId, file);
+                          setMsg({ ok: true, text: `${r.added} added, ${r.updated} renamed${r.skipped ? `, ${r.skipped} skipped` : ""}.` });
+                          setFile(null); setPreview(null);
+                        }, "")}
+                        className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+                      >
+                        Import {preview.new + preview.update} holidays
+                      </button>
+                      <button onClick={() => { setFile(null); setPreview(null); }} className="text-sm text-ink-soft">Cancel</button>
+                    </div>
+                  </div>
+                )}
                 <form
                   className="flex flex-wrap gap-2"
                   onSubmit={(e) => {
@@ -159,10 +233,33 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
                 ) : (
                   <ul className="divide-y divide-line border border-line rounded-md">
                     {data.holidays.map((h) => (
-                      <li key={h.id} className="flex items-center justify-between px-4 py-2 text-sm">
-                        <span><span className="font-mono text-ink-soft mr-3">{fmt(h.date)}</span>{h.name}</span>
-                        <button disabled={busy} onClick={() => void run(() => orgSettingsApi.removeHoliday(orgId, h.id), "Holiday removed.")}
-                          className="text-xs text-danger hover:underline">Remove</button>
+                      <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
+                        {editId === h.id ? (
+                          <>
+                            <span className="flex flex-wrap gap-2">
+                              <input type="date" value={editDate} onChange={(e) => setEditDate(e.target.value)}
+                                className="rounded-md border border-line bg-surface px-2 py-1 text-sm" />
+                              <input value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={150}
+                                className="min-w-48 rounded-md border border-line bg-surface px-2 py-1 text-sm" />
+                            </span>
+                            <span className="flex gap-3 text-xs">
+                              <button disabled={busy || !editDate || !editName.trim()}
+                                onClick={() => void run(() => orgSettingsApi.editHoliday(orgId, h.id, { date: editDate, name: editName.trim() }), "Holiday updated.").then(() => setEditId(null))}
+                                className="font-medium text-primary hover:underline disabled:opacity-50">Save</button>
+                              <button onClick={() => setEditId(null)} className="text-ink-soft hover:underline">Cancel</button>
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span><span className="font-mono text-ink-soft mr-3">{fmt(h.date)}</span>{h.name}</span>
+                            <span className="flex gap-3 text-xs">
+                              <button disabled={busy} onClick={() => { setEditId(h.id); setEditDate(h.date); setEditName(h.name); }}
+                                className="text-primary hover:underline">Edit</button>
+                              <button disabled={busy} onClick={() => void run(() => orgSettingsApi.removeHoliday(orgId, h.id), "Holiday removed.")}
+                                className="text-danger hover:underline">Remove</button>
+                            </span>
+                          </>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -170,6 +267,74 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
               </div>
             </Panel>
           )}
+        </>
+      )}
+    </div>
+  );
+}
+
+
+const REFRESH_MS = 10 * 60 * 1000;
+
+/** Live USD exchange rate for the selected currency. The provider publishes once a day; the server caches it for an hour. */
+function FxCard({ orgId, currency }: { orgId: string; currency: string }) {
+  const [fx, setFx] = useState<FxRate | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const fetchRate = useCallback(async () => {
+    if (!orgId || !currency) return;
+    setLoading(true);
+    try {
+      setFx(await orgSettingsApi.fxRate(orgId, currency));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't load the exchange rate.");
+    } finally {
+      setLoading(false);
+    }
+  }, [orgId, currency]);
+
+  useEffect(() => {
+    setFx(null);
+    void fetchRate();
+    const t = window.setInterval(() => void fetchRate(), REFRESH_MS);
+    return () => window.clearInterval(t);
+  }, [fetchRate]);
+
+  const num = (n: number, max: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: max, minimumFractionDigits: 2 }).format(n);
+  const small = (n: number) => new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 }).format(n);
+  const asOf = fx?.as_of ? new Date(fx.as_of) : null;
+  const isUsd = currency === "USD";
+
+  return (
+    <div className="rounded-md border border-line bg-paper px-4 py-3" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">
+          Live rate <span className="font-normal normal-case">· {currency} against the US dollar</span>
+        </p>
+        <button type="button" onClick={() => void fetchRate()} disabled={loading} className="text-xs text-primary hover:underline disabled:opacity-50">
+          {loading ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {error && !fx && <p className="mt-2 text-sm text-danger">{error}</p>}
+      {!fx && !error && <p className="mt-2 text-sm text-ink-soft">Loading rate…</p>}
+      {fx && (
+        <>
+          {isUsd ? (
+            <p className="mt-2 text-sm text-ink-soft">USD is the reference currency, so there is nothing to convert.</p>
+          ) : (
+            <div className="mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-1">
+              <p className="text-lg font-semibold text-ink tabular-nums">1 USD = {num(fx.per_usd, 4)} {fx.currency}</p>
+              <p className="text-sm text-ink-soft tabular-nums">1 {fx.currency} = {small(fx.usd_per_unit)} USD</p>
+            </div>
+          )}
+          <p className="mt-1.5 text-[11px] text-ink-faint">
+            {asOf ? `Rate of ${asOf.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}. ` : ""}
+            Published once a day, checked again every 10 minutes.{" "}
+            <a href={fx.source_url} target="_blank" rel="noopener noreferrer" className="underline hover:text-ink-soft">Rates By {fx.source}</a>
+          </p>
+          {fx.stale && <p className="mt-1 text-[11px] text-warning">The rate provider couldn't be reached just now, so this is the last known rate.</p>}
         </>
       )}
     </div>

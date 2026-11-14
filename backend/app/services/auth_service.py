@@ -5,7 +5,7 @@ Auth business logic: local email/password, JWT issuance, and the OAuth
 OAuth client IDs/secrets are read from settings (.env) and are placeholders
 until real values are supplied — see .env.example. The redirect/callback
 plumbing is fully wired so dropping in real credentials is all that's
-needed to go live
+needed to go live.
 """
 import logging
 from datetime import datetime, timezone

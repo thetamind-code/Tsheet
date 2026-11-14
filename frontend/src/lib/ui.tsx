@@ -101,7 +101,7 @@ export function Panel({
   return (
     <div className={`bg-surface border border-line rounded-lg overflow-hidden ${className}`}>
       {(title || right) && (
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-line">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-line">
           <div>
             {title && <h3 className="text-sm font-semibold text-ink">{title}</h3>}
             {subtitle && <p className="text-xs text-ink-soft mt-0.5">{subtitle}</p>}

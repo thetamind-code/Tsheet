@@ -469,6 +469,31 @@ def assign_user_to_code(db: Database, code_id: str, user_id: str, actor: Optiona
     return _assemble_code(db, code, with_assignments=True)
 
 
+def assign_new_user_seat(db: Database, user_id: str, actor: dict) -> tuple[bool, str]:
+    """Give a just-created user a seat on a valid license of their organization. Never raises: when nothing
+    valid is available the user simply stays without a seat (and the message says why)."""
+    from app.repositories import user_repo
+    user = user_repo.get_by_id(db, user_id)
+    org_id = org_scope.home_org(db, user) if user else None
+    if not org_id:
+        return False, "No license assigned: this person isn't tied to an organization yet."
+    codes = licensing_repo.list_activation_codes(db, org_id)
+    if not codes:
+        return False, "No license assigned: your organization has no license."
+    valid = [c for c in codes if license_status(c) == "active"]
+    if not valid:
+        return False, "No license assigned: there is no active license (expired, switched off or not started yet)."
+    free = [c for c in valid if licensing_repo.count_assignments(db, c["id"]) < c["total_seats"]]
+    if not free:
+        return False, "No license assigned: all seats on your active license are already in use."
+    code = free[0]
+    try:
+        assign_user_to_code(db, code["id"], user_id, actor=actor)
+    except AppError as e:
+        return False, f"No license assigned: {e.message}"
+    return True, f"License seat assigned ({code.get('plan_name') or 'license'}, expires {activation_code.as_iso_date(code['expires_at'])})."
+
+
 def remove_user_from_code(db: Database, code_id: str, user_id: str, actor: Optional[dict] = None) -> ActivationCodeOut:
     code = _require_code(db, code_id)
     if actor is not None:

@@ -24,7 +24,7 @@ from app.models.user import (
     UserUpdate,
 )
 from app.repositories import organization_repo, user_repo
-from app.services import org_membership_service, org_scope, user_import_service
+from app.services import licensing_service, org_membership_service, org_scope, user_import_service
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -52,16 +52,22 @@ def list_users(
 
 @router.post("", response_model=UserCreatedOut, status_code=201)
 def create_user(payload: UserCreate, current_user: dict = Depends(require_admin), db: Database = Depends(get_db)):
-    """Superuser creates one account. No license seat is assigned here —
-    that stays on the Activation Codes page."""
-    return user_import_service.create_user(
+    """Create one account (superuser, or an org Admin for their own organization). Who the person reports to is
+    required, and can be a Manager or an Admin. A license seat is assigned only when assign_license is set
+    (and a valid license with a free seat exists); otherwise that stays on the Activation Codes page."""
+    out = user_import_service.create_user(
         db,
         email=payload.email,
         full_name=payload.full_name,
         role=payload.role,
         manager_id=payload.manager_id,
         password=payload.password,
+        actor=current_user,
     )
+    if payload.assign_license:
+        ok, msg = licensing_service.assign_new_user_seat(db, out.user.id, current_user)
+        out.license_assigned, out.license_message = ok, msg
+    return out
 
 
 # Declared before "/{user_id}" below so "import-template" isn't read as a user id.
@@ -82,7 +88,7 @@ def import_users(
 ):
     """Bulk-create accounts from the .xlsx template. Rows that fail
     validation are reported per row; the valid ones are still created."""
-    return user_import_service.import_users(db, file.file.read())
+    return user_import_service.import_users(db, file.file.read(), actor=current_user)
 
 
 @router.get("/{user_id}", response_model=UserOut)
@@ -167,18 +173,25 @@ def delete_user(user_id: str, current_user: dict = Depends(require_superuser), d
 def reset_user_password(
     user_id: str,
     payload: AdminPasswordReset,
-    current_user: dict = Depends(require_superuser),
+    current_user: dict = Depends(require_admin),
     db: Database = Depends(get_db),
 ):
-    """Superuser sets a new password for any user (their own account has the normal change-password flow)."""
+    """Set a new password for a user (their own account has the normal change-password flow). The superuser can
+    reset anyone; an org Admin can reset Managers and Employees of their own organization, but not other Admins
+    and never the superuser."""
     from app.services.user_import_service import generate_temp_password
+    org_scope.ensure_user(db, current_user, user_id)
     target = user_repo.get_by_id(db, user_id)
     if not target:
         raise NotFoundError("User not found.")
+    if target.get("is_superuser"):
+        raise ForbiddenError("The superuser account's password can't be reset here.")
+    if target["role"] == "admin" and not is_superuser(current_user) and target["id"] != current_user["id"]:
+        raise ForbiddenError("Only the superuser can reset an Admin's password.")
     if target["id"] == current_user["id"]:
         raise ConflictError("Use Change password for your own account.")
     if target.get("auth_provider", "local") != "local":
-        raise ConflictError("This account signs in with Google/Microsoft and has no password to reset.")
+        raise ConflictError("This account signs in with Google, Microsoft or Apple and has no password to reset.")
     generated = payload.new_password is None
     password = generate_temp_password() if generated else payload.new_password
     user_repo.update_password(db, target["id"], hash_password(password))
@@ -214,7 +227,7 @@ def edit_user(
         email = str(payload.email).strip()
         if email.lower() != target["email"].lower():
             if target.get("auth_provider", "local") != "local":
-                raise ConflictError("This account signs in with Google/Microsoft, so its email can't be changed.")
+                raise ConflictError("This account signs in with Google, Microsoft or Apple, so its email can't be changed.")
             other = user_repo.get_by_email_ci(db, email)
             if other and other["id"] != user_id:
                 raise ConflictError("An account with this email already exists.")
