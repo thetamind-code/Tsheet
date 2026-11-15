@@ -75,7 +75,7 @@ export default function LoginScreen({ onLogin, onForgotPassword, initialError }:
             <Logo height={55} chip={false} />
           </div>
           <h1 className="text-4xl font-semibold text-sidebar-fg leading-tight mb-4 max-w-md">
-            iPM — Add More Synergy. Unlock More Value.
+            Tsheet - Unlock More Value.
           </h1>
           <p className="text-sidebar-fg-muted text-base leading-relaxed max-w-sm">
             Log hours, route approvals, and see where every hour on a project
