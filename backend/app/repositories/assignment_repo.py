@@ -6,7 +6,7 @@ from app.core.security import new_uuid, utcnow_iso
 from app.db.database import Database
 
 _SELECT = """
-    SELECT a.id, a.project_id, p.name AS project_name, a.user_id, u.full_name AS user_name, u.email AS user_email,
+    SELECT a.id, a.assignment_code, a.project_id, p.name AS project_name, a.user_id, u.full_name AS user_name, u.email AS user_email,
            a.role_id, r.name AS role_name, a.bill_code_id, b.code AS bill_code, a.bill_rate,
            a.start_date, a.end_date, a.created_at
     FROM project_assignments a
@@ -50,6 +50,19 @@ def has_overlap(db: Database, project_id: str, user_id: str, start: date, end: d
     return bool(row)
 
 
+ASSIGNMENT_PREFIX = "ASN-"
+
+
+def next_assignment_code(db: Database) -> str:
+    """The next free ASN-0001 style code: one past the highest number already used."""
+    top = 0
+    for r in db.fetch_all("SELECT assignment_code FROM project_assignments WHERE assignment_code LIKE ?", (ASSIGNMENT_PREFIX + "%",)):
+        tail = (r["assignment_code"] or "")[len(ASSIGNMENT_PREFIX):]
+        if tail.isdigit():
+            top = max(top, int(tail))
+    return f"{ASSIGNMENT_PREFIX}{top + 1:04d}"
+
+
 def create(
     db: Database,
     *,
@@ -66,10 +79,10 @@ def create(
     db.execute_write(
         """
         INSERT INTO project_assignments
-            (id, project_id, user_id, role_id, bill_code_id, bill_rate, start_date, end_date, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (id, assignment_code, project_id, user_id, role_id, bill_code_id, bill_rate, start_date, end_date, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (assignment_id, project_id, user_id, role_id, bill_code_id, bill_rate, start_date.isoformat(), end_date.isoformat(), now, now),
+        (assignment_id, next_assignment_code(db), project_id, user_id, role_id, bill_code_id, bill_rate, start_date.isoformat(), end_date.isoformat(), now, now),
     )
     return get_assignment(db, assignment_id)
 

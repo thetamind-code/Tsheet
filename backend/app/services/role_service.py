@@ -87,7 +87,7 @@ def set_organization(db: Database, role_id: str, organization_id: Optional[str])
 
 def create_role(
     db: Database, *, name: str, description: Optional[str], base_role: str, allow_admin: bool = False,
-    organization_id: Optional[str] = None, actor: Optional[dict] = None,
+    organization_id: Optional[str] = None, actor: Optional[dict] = None, position_code: Optional[str] = None,
 ) -> RoleOut:
     if actor:
         organization_id = org_scope.acting_org(db, actor) if actor["role"] == "manager" else org_scope.stamp_org(actor, organization_id)
@@ -101,9 +101,12 @@ def create_role(
         name = _validate_name(db, name)
     except ValueError as e:
         raise ConflictError(str(e)) if "exists" in str(e) or "built-in" in str(e) else AppError(str(e), code="VALIDATION_ERROR")
+    code = (position_code or "").strip()
+    if code and role_repo.get_by_position_code(db, code):
+        raise ConflictError(f"Position code '{code}' is already used.")
     row = role_repo.create_role(
         db, name=name, description=(description or "").strip() or None, base_role=base_role, organization_id=organization_id,
-        created_by=actor["id"] if actor else None,
+        created_by=actor["id"] if actor else None, position_code=code or None,
     )
     return _to_out(row)
 

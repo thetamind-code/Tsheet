@@ -968,6 +968,8 @@ export const featureManagementApi = {
 export interface RoleOut {
   id: string;
   name: string;
+  /** POS-0001 style, auto-generated unless typed. */
+  position_code?: string | null;
   description: string | null;
   base_role: "employee" | "manager" | "admin";
   organization_id?: string | null; // the organization this role belongs to (null = not assigned yet)
@@ -994,8 +996,9 @@ export interface RoleImportOut {
 export const rolesApi = {
   list: () => request<RoleOut[]>("/roles"),
   // organization_id is superuser-only; an org admin's roles always go to their own organization.
-  create: (name: string, base_role: "employee" | "manager" | "admin", description?: string, organization_id?: string | null) =>
-    request<RoleOut>("/roles", { method: "POST", body: { name, base_role, description, organization_id: organization_id || undefined } }),
+  create: (name: string, base_role: "employee" | "manager" | "admin", description?: string, organization_id?: string | null, position_code?: string) =>
+    request<RoleOut>("/roles", { method: "POST", body: { name, base_role, description, organization_id: organization_id || undefined, position_code: position_code || undefined } }),
+  nextCode: () => request<{ position_code: string }>("/roles/next-code"),
   setOrganization: (roleId: string, organizationId: string | null) =>
     request<RoleOut>(`/roles/${roleId}/organization`, { method: "PATCH", body: { organization_id: organizationId } }),
   remove: (roleId: string) => request<void>(`/roles/${roleId}`, { method: "DELETE" }),
@@ -1028,6 +1031,8 @@ export interface BillCodeOut {
   /** The project this code is assigned to (null = not assigned yet). */
   project_id?: string | null;
   project_name?: string | null;
+  /** The bill rate on that project (null/absent while the code isn't on a project). */
+  bill_rate?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -1047,9 +1052,10 @@ export const billCodesApi = {
   list: () => request<BillCodeOut[]>("/bill-codes"),
   // Active codes not on any project yet (plus the ones on `projectId`, when editing).
   available: (projectId?: string) => request<BillCodeOut[]>("/bill-codes/available", { query: { project_id: projectId } }),
-  create: (code: string, description?: string, is_active = true, bill_type: BillType = "billable", organization_id?: string | null) =>
-    request<BillCodeOut>("/bill-codes", { method: "POST", body: { code, description, is_active, bill_type, organization_id: organization_id || undefined } }),
-  update: (id: string, fields: { code?: string; description?: string; is_active?: boolean; bill_type?: BillType; organization_id?: string | null }) =>
+  create: (code: string, description?: string, is_active = true, bill_type: BillType = "billable", organization_id?: string | null, project?: { project_id: string; bill_rate: number } | null) =>
+    request<BillCodeOut>("/bill-codes", { method: "POST", body: { code, description, is_active, bill_type, organization_id: organization_id || undefined, ...(project ?? {}) } }),
+  // project_id: a project id maps the code to it, null takes it off its project; leave it out to leave the mapping alone.
+  update: (id: string, fields: { code?: string; description?: string; is_active?: boolean; bill_type?: BillType; organization_id?: string | null; project_id?: string | null; bill_rate?: number }) =>
     request<BillCodeOut>(`/bill-codes/${id}`, { method: "PATCH", body: fields }),
 };
 
@@ -1059,6 +1065,8 @@ export const billCodesApi = {
 
 export interface AssignmentOut {
   id: string;
+  /** ASN-0001 style, generated automatically. */
+  assignment_code?: string | null;
   project_id: string;
   project_name: string;
   user_id: string;

@@ -9,7 +9,7 @@ UNIQUE key on project_bill_codes.bill_code_id, so a race can't slip past):
   * no duplicates in a request; the rate must be >= 0.
 """
 from app.db.database import Database
-from app.gateway.errors import ConflictError, NotFoundError
+from app.gateway.errors import ConflictError, ForbiddenError, NotFoundError
 from app.models.project import ProjectBillCodeIn, ProjectBillCodeOut
 from app.services import org_scope, role_service
 from app.repositories import assignment_repo, bill_code_repo, project_bill_code_repo, project_repo, role_repo
@@ -128,3 +128,60 @@ def set_for_project(
             if item.role_id:
                 db.execute_write("UPDATE roles SET organization_id = ? WHERE id = ? AND organization_id IS NULL", (org, item.role_id))
     return list_for_project(db, project_id)
+
+
+def _ensure_can_manage(db: Database, actor: dict, project: dict) -> None:
+    org_scope.ensure_project(actor, project)
+    if actor["role"] != "admin" and not actor.get("is_superuser") and project.get("manager_id") != actor["id"]:
+        raise ForbiddenError("Only the project's manager can map bill codes to it.")
+
+
+def check_can_map(db: Database, actor: dict, project_id: str) -> dict:
+    """Raises unless `actor` may put bill codes on that project (an admin of its organization, or its manager)."""
+    project = project_repo.get_by_id(db, project_id)
+    if not project:
+        raise NotFoundError("Project not found.")
+    _ensure_can_manage(db, actor, project)
+    return project
+
+
+def map_bill_code(
+    db: Database, bill_code_id: str, project_id: str | None, bill_rate: float | None, actor: dict
+) -> None:
+    """Put one bill code on a project (moving it off its current project), or take it off (project_id None).
+    A code that existing assignments already use can't leave its project."""
+    current = project_bill_code_repo.get_assignment_for_bill_code(db, bill_code_id)
+    if current and current["project_id"] == project_id:
+        if bill_rate is not None and float(bill_rate) != float(current["bill_rate"]):
+            _ensure_can_manage(db, actor, project_repo.get_by_id(db, project_id))
+            project_bill_code_repo.update_rate(
+                db, project_id=project_id, bill_code_id=bill_code_id, bill_rate=bill_rate, role_id=current.get("role_id")
+            )
+        return
+    if project_id:
+        target = check_can_map(db, actor, project_id)
+    if current:
+        old = project_repo.get_by_id(db, current["project_id"])
+        if old:
+            _ensure_can_manage(db, actor, old)
+        if assignment_repo.count_for_project_bill_code(db, current["project_id"], bill_code_id):
+            raise ConflictError(
+                f"This bill code is used by existing assignments on '{current['project_name']}', so it can't be moved or removed."
+            )
+        project_bill_code_repo.remove(db, project_id=current["project_id"], bill_code_id=bill_code_id)
+    if not project_id:
+        return
+    rate = float(bill_rate if bill_rate is not None else 0)
+    try:
+        validate(db, [ProjectBillCodeIn(bill_code_id=bill_code_id, bill_rate=rate)], project_id, actor)
+        project_bill_code_repo.add(db, project_id=project_id, bill_code_id=bill_code_id, bill_rate=rate)
+    except Exception:
+        if current:  # put it back where it was
+            project_bill_code_repo.add(
+                db, project_id=current["project_id"], bill_code_id=bill_code_id,
+                bill_rate=float(current["bill_rate"]), role_id=current.get("role_id"),
+            )
+        raise
+    if target.get("organization_id"):
+        db.execute_write("UPDATE bill_codes SET organization_id = ? WHERE id = ? AND organization_id IS NULL",
+                         (target["organization_id"], bill_code_id))

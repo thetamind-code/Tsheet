@@ -23,6 +23,7 @@ BaseRole = Literal["employee", "manager", "admin"]
 
 class RoleCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+    position_code: Optional[str] = Field(default=None, max_length=40)  # blank = auto-generated (POS-0001)
     description: Optional[str] = Field(default=None, max_length=500)
     base_role: BaseRole = "employee"
     organization_id: Optional[str] = None  # superuser only; an org admin's roles always get their own organization
@@ -36,6 +37,7 @@ class RoleOrganizationSet(BaseModel):
 class RoleOut(BaseModel):
     id: str
     name: str
+    position_code: Optional[str] = None
     description: Optional[str] = None
     base_role: BaseRole
     organization_id: Optional[str] = None

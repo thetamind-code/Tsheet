@@ -14,7 +14,7 @@ export interface BillCodeRow {
   code: string;
   description: string | null;
   bill_type?: "billable" | "non_billable";
-  /** Project role this code is mapped to ("" = none). Assignments in that role pick up this code + rate. */
+  /** Project position (role) this code is mapped to ("" = none). Assignments in that role pick up this code + rate. */
   role_id: string;
   /** Kept as text while typing; validated by billRowsValid / converted on save. */
   rate: string;
@@ -57,96 +57,128 @@ export default function ProjectBillCodesEditor({
   const chosen = new Set(rows.map((r) => r.bill_code_id));
   const options = (available ?? []).filter((b) => !chosen.has(b.id));
 
+  // The "add" line: bill code + position + rate are filled in together, then Add appends the row.
+  const [pickRole, setPickRole] = useState("");
+  const [pickRate, setPickRate] = useState("");
+  const rateOk = pickRate.trim() !== "" && Number.isFinite(Number(pickRate)) && Number(pickRate) >= 0;
+  const canAdd = !!pick && rateOk;
+
   function add() {
     const bc = options.find((b) => b.id === pick);
-    if (!bc) return;
-    onChange([...rows, { bill_code_id: bc.id, code: bc.code, description: bc.description, bill_type: bc.bill_type, role_id: "", rate: "" }]);
+    if (!bc || !rateOk) return;
+    onChange([...rows, { bill_code_id: bc.id, code: bc.code, description: bc.description, bill_type: bc.bill_type, role_id: pickRole, rate: pickRate.trim() }]);
     setPick("");
+    setPickRole("");
+    setPickRate("");
   }
 
+  // One shared column layout so every line (and its Add / remove button) lines up; the button is always last.
+  const LINE = "grid grid-cols-[minmax(0,1fr)_9.5rem_6.5rem_3.5rem] items-center gap-2";
+  const selectCls = "w-full h-9 px-2 rounded-md border border-line text-sm text-ink bg-surface";
+  const positionOptions = (taken: (id: string) => boolean) => (
+    <>
+      <option value="">No position</option>
+      {roles.map((ro) => (
+        <option key={ro.id} value={ro.id} disabled={taken(ro.id)}>
+          {ro.name}
+        </option>
+      ))}
+    </>
+  );
+
   return (
-    <div className="space-y-2">
-      {rows.length === 0 && <p className="text-xs text-ink-faint">No bill codes added.</p>}
-      {rows.map((r) => (
-        <div key={r.bill_code_id} className="flex flex-wrap items-center gap-2">
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-mono font-semibold text-ink truncate">
-              {r.code}
-              {r.bill_type === "non_billable" && (
-                <span className="ml-2 align-middle text-[10px] font-sans font-medium text-ink-soft border border-line rounded-sm px-1">Non-billable</span>
-              )}
-            </p>
-            {r.description && <p className="text-[11px] text-ink-soft truncate">{r.description}</p>}
-          </div>
-          <label className="flex items-center gap-1 text-[11px] text-ink-soft">
-            Role
+    <div className="space-y-2 overflow-x-auto">
+      <div className="min-w-[34rem] space-y-2">
+        <div className={`${LINE} text-[11px] font-medium text-ink-faint`}>
+          <span>Bill code</span>
+          <span>Position</span>
+          <span className="text-right pr-2">Rate</span>
+          <span />
+        </div>
+
+        {rows.length === 0 && <p className="text-xs text-ink-faint">No bill codes added yet — pick one below, set its position and rate, then press Add. Repeat for more.</p>}
+        {rows.map((r) => (
+          <div key={r.bill_code_id} className={LINE}>
+            <div className="min-w-0">
+              <p className="text-sm font-mono font-semibold text-ink truncate">
+                {r.code}
+                {r.bill_type === "non_billable" && (
+                  <span className="ml-2 align-middle text-[10px] font-sans font-medium text-ink-soft border border-line rounded-sm px-1">Non-billable</span>
+                )}
+              </p>
+              {r.description && <p className="text-[11px] text-ink-soft truncate">{r.description}</p>}
+            </div>
             <select
               value={r.role_id}
+              aria-label={`Position for ${r.code}`}
               onChange={(e) => onChange(rows.map((x) => (x.bill_code_id === r.bill_code_id ? { ...x, role_id: e.target.value } : x)))}
-              className="w-36 h-8 px-1.5 rounded-md border border-line text-xs text-ink bg-surface"
+              className={selectCls}
             >
-              <option value="">No role</option>
-              {roles.map((ro) => (
-                <option key={ro.id} value={ro.id} disabled={rows.some((x) => x.role_id === ro.id && x.bill_code_id !== r.bill_code_id)}>
-                  {ro.name}
-                </option>
-              ))}
+              {positionOptions((id) => rows.some((x) => x.role_id === id && x.bill_code_id !== r.bill_code_id))}
             </select>
-          </label>
-          <label className="flex items-center gap-1 text-[11px] text-ink-soft">
-            Rate
             <input
               type="number"
               min="0"
               step="0.01"
               value={r.rate}
+              aria-label={`Rate for ${r.code}`}
               onChange={(e) => onChange(rows.map((x) => (x.bill_code_id === r.bill_code_id ? { ...x, rate: e.target.value } : x)))}
               placeholder="0.00"
-              className="w-24 h-8 px-2 rounded-md border border-line text-sm text-ink bg-surface text-right"
+              className="w-full h-9 px-2 rounded-md border border-line text-sm text-ink bg-surface text-right"
             />
-          </label>
+            <button
+              onClick={() => onChange(rows.filter((x) => x.bill_code_id !== r.bill_code_id))}
+              className="justify-self-end h-9 w-9 inline-flex items-center justify-center rounded-md text-ink-faint hover:text-danger hover:bg-paper"
+              aria-label={`Remove ${r.code}`}
+            >
+              <XIcon size={12} />
+            </button>
+          </div>
+        ))}
+
+        <div className={`${LINE} pt-1 border-t border-line`}>
+          <select value={pick} onChange={(e) => setPick(e.target.value)} disabled={!available} aria-label="Bill code to add" className={`${selectCls} disabled:opacity-50`}>
+            <option value="">
+              {loadError
+                ? "Couldn't load bill codes"
+                : !available
+                ? "Loading…"
+                : options.length === 0
+                ? "No unassigned active bill codes available"
+                : "Select a bill code…"}
+            </option>
+            {options.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.code}
+                {b.description ? ` — ${b.description}` : ""}
+              </option>
+            ))}
+          </select>
+          <select value={pickRole} onChange={(e) => setPickRole(e.target.value)} aria-label="Position for the new bill code" className={selectCls}>
+            {positionOptions((id) => rows.some((x) => x.role_id === id))}
+          </select>
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            value={pickRate}
+            onChange={(e) => setPickRate(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && add()}
+            placeholder="Rate"
+            aria-label="Rate for the new bill code"
+            className="w-full h-9 px-2 rounded-md border border-line text-sm text-ink bg-surface text-right"
+          />
           <button
-            onClick={() => onChange(rows.filter((x) => x.bill_code_id !== r.bill_code_id))}
-            className="text-ink-faint hover:text-danger p-0.5"
-            aria-label={`Remove ${r.code}`}
+            onClick={add}
+            disabled={!canAdd}
+            title={canAdd ? undefined : "Choose a bill code and enter its rate"}
+            className="justify-self-end h-9 px-3 rounded-md border border-line text-xs font-medium text-ink hover:bg-paper disabled:opacity-40"
           >
-            <XIcon size={12} />
+            Add
           </button>
         </div>
-      ))}
-
-      <div className="flex items-center gap-2 pt-1">
-        <select
-          value={pick}
-          onChange={(e) => setPick(e.target.value)}
-          disabled={!available}
-          className="flex-1 h-9 px-2.5 rounded-md border border-line text-sm text-ink bg-surface disabled:opacity-50"
-        >
-          <option value="">
-            {loadError
-              ? "Couldn't load bill codes"
-              : !available
-              ? "Loading…"
-              : options.length === 0
-              ? "No unassigned active bill codes available"
-              : "Select a bill code to add…"}
-          </option>
-          {options.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.code}
-              {b.description ? ` — ${b.description}` : ""}
-            </option>
-          ))}
-        </select>
-        <button
-          onClick={add}
-          disabled={!pick}
-          className="h-9 px-3 rounded-md border border-line text-xs font-medium text-ink hover:bg-paper disabled:opacity-40"
-        >
-          Add
-        </button>
+        {!billRowsValid(rows) && <p className="text-[11px] text-danger">Enter a bill rate (0 or more) for each bill code.</p>}
       </div>
-      {!billRowsValid(rows) && <p className="text-[11px] text-danger">Enter a bill rate (0 or more) for each bill code.</p>}
     </div>
   );
 }

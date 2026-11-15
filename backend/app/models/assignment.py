@@ -17,6 +17,7 @@ class AssignmentCreate(BaseModel):
 
 class AssignmentOut(BaseModel):
     id: str
+    assignment_code: Optional[str] = None
     project_id: str
     project_name: str
     user_id: str

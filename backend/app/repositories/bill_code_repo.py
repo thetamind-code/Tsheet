@@ -8,7 +8,7 @@ from app.db.database import Database
 # Each bill code belongs to at most one project (project_bill_codes.bill_code_id is UNIQUE),
 # so a LEFT JOIN gives every code its project (NULL = not assigned to any project yet).
 _SELECT = (
-    "SELECT bc.*, pb.project_id AS project_id, p.name AS project_name, o.name AS organization_name "
+    "SELECT bc.*, pb.project_id AS project_id, pb.bill_rate AS bill_rate, p.name AS project_name, o.name AS organization_name "
     "FROM bill_codes bc "
     "LEFT JOIN organizations o ON o.id = bc.organization_id "
     "LEFT JOIN project_bill_codes pb ON pb.bill_code_id = bc.id "

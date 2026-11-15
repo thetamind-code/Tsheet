@@ -5,10 +5,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from app.db.database import Database, get_db
+from app.gateway.errors import ConflictError
 from app.dependencies import is_superuser, require_admin, require_roles
 from app.models.bill_code import BillCodeCreate, BillCodeOut, BillCodeUpdate
 from app.repositories import project_bill_code_repo, project_repo
-from app.services import bill_code_service, org_scope
+from app.services import bill_code_service, org_scope, project_bill_code_service
 
 router = APIRouter(prefix="/bill-codes", tags=["bill-codes"])
 
@@ -47,10 +48,18 @@ def list_available_bill_codes(
 def create_bill_code(
     payload: BillCodeCreate, current_user: dict = Depends(require_roles("manager", "admin")), db: Database = Depends(get_db)
 ):
-    return bill_code_service.create_bill_code(
+    if payload.project_id:  # check everything about the project BEFORE the code is created
+        project_bill_code_service.check_can_map(db, current_user, payload.project_id)
+        if not payload.is_active:
+            raise ConflictError("An inactive bill code can't be mapped to a project. Activate it, or leave the project empty.")
+    created = bill_code_service.create_bill_code(
         db, code=payload.code, description=payload.description, is_active=payload.is_active,
         bill_type=payload.bill_type, actor=current_user, organization_id=payload.organization_id,
     )
+    if payload.project_id:
+        project_bill_code_service.map_bill_code(db, created.id, payload.project_id, payload.bill_rate, current_user)
+        return bill_code_service.get_bill_code(db, created.id, current_user)
+    return created
 
 
 @router.patch("/{bill_code_id}", response_model=BillCodeOut)
@@ -60,8 +69,12 @@ def update_bill_code(
     current_user: dict = Depends(require_roles("manager", "admin")),
     db: Database = Depends(get_db),
 ):
-    return bill_code_service.update_bill_code(
+    out = bill_code_service.update_bill_code(
         db, bill_code_id, code=payload.code, description=payload.description, is_active=payload.is_active,
         bill_type=payload.bill_type, actor=current_user,
         organization_id=payload.organization_id, set_organization="organization_id" in payload.model_fields_set,
     )
+    if "project_id" in payload.model_fields_set:
+        project_bill_code_service.map_bill_code(db, bill_code_id, payload.project_id, payload.bill_rate, current_user)
+        return bill_code_service.get_bill_code(db, bill_code_id, current_user)
+    return out

@@ -75,6 +75,7 @@ CREATE TABLE bill_codes (
 CREATE TABLE roles (
     id                  CHAR(36)     NOT NULL,
     name                VARCHAR(100) NOT NULL,
+    position_code       VARCHAR(40)  NULL,
     description         VARCHAR(500) NULL,
     base_role           ENUM('employee', 'manager', 'admin') NOT NULL DEFAULT 'employee',
     organization_id     CHAR(36)     NULL,
@@ -83,6 +84,7 @@ CREATE TABLE roles (
     updated_at          DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uq_roles_name (name),
+    UNIQUE KEY uq_roles_position_code (position_code),
     KEY idx_roles_organization_id (organization_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
@@ -262,6 +264,7 @@ CREATE TABLE project_members (
 -- schema_sqlite.sql for the rules.
 CREATE TABLE project_assignments (
     id                  CHAR(36)      NOT NULL,
+    assignment_code     VARCHAR(40)   NULL,
     project_id          CHAR(36)      NOT NULL,
     user_id             CHAR(36)      NOT NULL,
     role_id             CHAR(36)      NOT NULL,
@@ -272,6 +275,7 @@ CREATE TABLE project_assignments (
     created_at          DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     updated_at          DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
+    UNIQUE KEY uq_project_assignments_code (assignment_code),
     KEY idx_project_assignments_project_id (project_id),
     KEY idx_project_assignments_user_id (user_id),
     CONSTRAINT fk_project_assignments_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE ON UPDATE CASCADE,

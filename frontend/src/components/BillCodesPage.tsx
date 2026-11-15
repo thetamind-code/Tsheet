@@ -4,7 +4,7 @@
 // meaningful. Every write is re-checked server-side (require_superuser).
 import { useEffect, useMemo, useState } from "react";
 import { FilterTabs, Panel, PlusIcon, SearchInput } from "../lib/ui";
-import { ApiError, billCodesApi, organizationsApi, type BillCodeOut, type BillType, type OrganizationOut } from "../lib/api";
+import { ApiError, billCodesApi, organizationsApi, projectsApi, type BillCodeOut, type BillType, type OrganizationOut, type ProjectOut } from "../lib/api";
 
 const TYPE_LABEL: Record<BillType, string> = { billable: "Billable", non_billable: "Non-billable" };
 
@@ -35,11 +35,17 @@ function Toggle({ on, disabled, onChange, label }: { on: boolean; disabled?: boo
   );
 }
 
-export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: boolean }) {
+export default function BillCodesPage({ isSuperuser = false, isAdmin = false, userId }: { isSuperuser?: boolean; isAdmin?: boolean; userId?: string }) {
   const [codes, setCodes] = useState<BillCodeOut[] | null>(null);
   // Superuser only: which organization a code belongs to (org admins' codes always go to their own).
   const [orgs, setOrgs] = useState<OrganizationOut[]>([]);
   const [newOrg, setNewOrg] = useState("");
+  // Projects a code can be mapped to: an admin picks any project of their organization, a manager their own.
+  const [projects, setProjects] = useState<ProjectOut[]>([]);
+  const [newProject, setNewProject] = useState("");
+  const [newRate, setNewRate] = useState("");
+  const [editProject, setEditProject] = useState("");
+  const [editRate, setEditRate] = useState("");
   const [editOrg, setEditOrg] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("All");
@@ -67,6 +73,12 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
   }
   useEffect(reload, []);
   useEffect(() => {
+    projectsApi
+      .list()
+      .then((all) => setProjects(all.filter((p) => (isAdmin || isSuperuser || p.manager_id === userId) && p.status !== "completed" && p.status !== "archived")))
+      .catch(() => {});
+  }, [isAdmin, isSuperuser, userId]);
+  useEffect(() => {
     if (isSuperuser) organizationsApi.list().then(setOrgs).catch(() => {});
   }, [isSuperuser]);
 
@@ -76,15 +88,21 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
 
   async function add() {
     if (!newCode.trim()) return;
+    if (!newDesc.trim()) {
+      setError("Description is required — say what this code is for.");
+      return;
+    }
     setAdding(true);
     setError(null);
     try {
-      await billCodesApi.create(newCode.trim(), newDesc.trim() || undefined, newActive, newType, isSuperuser ? newOrg || null : null);
+      await billCodesApi.create(newCode.trim(), newDesc.trim(), newActive, newType, isSuperuser ? newOrg || null : null, newProject ? { project_id: newProject, bill_rate: Number(newRate) || 0 } : null);
       setNewCode("");
       setNewDesc("");
       setNewActive(true);
       setNewType("billable");
       setNewOrg("");
+      setNewProject("");
+      setNewRate("");
       reload();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't add that bill code.");
@@ -111,6 +129,8 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
     setEditDesc(c.description ?? "");
     setEditType(c.bill_type ?? "billable");
     setEditOrg(c.organization_id ?? "");
+    setEditProject(c.project_id ?? "");
+    setEditRate(c.bill_rate != null ? String(c.bill_rate) : "");
   }
 
   async function saveEdit(c: BillCodeOut) {
@@ -119,7 +139,11 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
     setError(null);
     try {
       // description is always sent so it can be cleared ("" → null server-side).
-      replace(await billCodesApi.update(c.id, { code: editCode.trim(), description: editDesc.trim(), bill_type: editType, ...(isSuperuser ? { organization_id: editOrg || null } : {}) }));
+      replace(await billCodesApi.update(c.id, { code: editCode.trim(), description: editDesc.trim(), bill_type: editType, ...(isSuperuser ? { organization_id: editOrg || null } : {}),
+        // Only touch the project mapping when it was changed (or a new rate was typed).
+        ...(editProject !== (c.project_id ?? "") || (editProject && editRate !== "" && Number(editRate) !== c.bill_rate)
+          ? { project_id: editProject || null, ...(editProject && editRate !== "" ? { bill_rate: Number(editRate) || 0 } : {}) }
+          : {}) }));
       setEditId(null);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't save that bill code.");
@@ -146,7 +170,7 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
             <input value={newCode} onChange={(e) => setNewCode(e.target.value)} placeholder="BC-001" className={`${input} font-mono`} />
           </div>
           <div className="flex-1 min-w-[220px]">
-            <label className="text-[11px] font-medium text-ink-soft">Description</label>
+            <label className="text-[11px] font-medium text-ink-soft">Description *</label>
             <input
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
@@ -168,6 +192,26 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
               </select>
             </div>
           )}
+          <div className="w-56">
+            <label className="text-[11px] font-medium text-ink-soft">Project</label>
+            <select value={newProject} onChange={(e) => setNewProject(e.target.value)} className={input}>
+              <option value="">Not mapped to a project</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="w-28">
+            <label className="text-[11px] font-medium text-ink-soft">Bill rate</label>
+            <input
+              type="number" min={0} step="0.01" value={newRate} onChange={(e) => setNewRate(e.target.value)}
+              disabled={!newProject} placeholder={newProject ? "0" : "Pick a project"}
+              title={newProject ? undefined : "A bill rate belongs to a project, so pick a project first"}
+              className={`${input} disabled:opacity-50`}
+            />
+          </div>
           <div className="w-40">
             <label className="text-[11px] font-medium text-ink-soft">Type</label>
             <select value={newType} onChange={(e) => setNewType(e.target.value as BillType)} className={input}>
@@ -181,7 +225,7 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
           </div>
           <button
             onClick={add}
-            disabled={adding || !newCode.trim()}
+            disabled={adding || !newCode.trim() || !newDesc.trim()}
             className="h-9 px-4 inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-50"
           >
             <PlusIcon size={12} />
@@ -208,10 +252,11 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
         )}
         {codes && visible.length > 0 && (
           <div className="divide-y divide-line">
-            <div className="hidden sm:grid grid-cols-[10rem_1fr_13rem_8rem_7rem_6rem] gap-3 px-5 py-2 text-[11px] font-medium text-ink-faint">
+            <div className="hidden sm:grid grid-cols-[10rem_1fr_13rem_6rem_8rem_7rem_6rem] gap-3 px-5 py-2 text-[11px] font-medium text-ink-faint">
               <span>Bill code</span>
               <span>Description</span>
               <span>Project</span>
+              <span>Bill rate</span>
               <span>Type</span>
               <span>Status</span>
               <span />
@@ -219,7 +264,7 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
             {visible.map((c) => {
               const editing = editId === c.id;
               return (
-                <div key={c.id} className="grid sm:grid-cols-[10rem_1fr_13rem_8rem_7rem_6rem] items-center gap-3 px-5 py-3">
+                <div key={c.id} className="grid sm:grid-cols-[10rem_1fr_13rem_6rem_8rem_7rem_6rem] items-center gap-3 px-5 py-3">
                   {editing ? (
                     <>
                       <input value={editCode} onChange={(e) => setEditCode(e.target.value)} className="h-8 px-2 rounded-md border border-line text-sm font-mono bg-surface text-ink" />
@@ -254,9 +299,35 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
                       </span>
                     </>
                   )}
-                  <span className={`text-sm truncate ${c.project_name ? "text-ink" : "text-ink-faint"}`} title={c.project_name ?? "Not assigned to a project"}>
-                    {c.project_name || "Unassigned"}
-                  </span>
+                  {editing ? (
+                    <div className="flex flex-col gap-1.5 min-w-0">
+                      <select value={editProject} onChange={(e) => setEditProject(e.target.value)} className="h-8 px-2 rounded-md border border-line text-sm bg-surface text-ink" aria-label="Project">
+                        <option value="">Not mapped to a project</option>
+                        {c.project_id && !projects.some((p) => p.id === c.project_id) && <option value={c.project_id}>{c.project_name}</option>}
+                        {projects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <span className={`text-sm truncate ${c.project_name ? "text-ink" : "text-ink-faint"}`} title={c.project_name ?? "Not assigned to a project"}>
+                      {c.project_name || "Unassigned"}
+                    </span>
+                  )}
+                  {editing ? (
+                    <input
+                      type="number" min={0} step="0.01" value={editRate} onChange={(e) => setEditRate(e.target.value)}
+                      disabled={!editProject} placeholder={editProject ? "0" : "—"} aria-label="Bill rate"
+                      title={editProject ? undefined : "Pick a project to set a bill rate"}
+                      className="h-8 w-full px-2 rounded-md border border-line text-sm font-mono bg-surface text-ink disabled:opacity-50"
+                    />
+                  ) : (
+                    <span className={`text-sm font-mono tabular-nums ${c.bill_rate != null ? "text-ink" : "text-ink-faint"}`}>
+                      {c.bill_rate != null ? c.bill_rate.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}
+                    </span>
+                  )}
                   {editing ? (
                     <select value={editType} onChange={(e) => setEditType(e.target.value as BillType)} className="h-8 px-2 rounded-md border border-line text-sm bg-surface text-ink">
                       <option value="billable">Billable</option>
@@ -276,7 +347,7 @@ export default function BillCodesPage({ isSuperuser = false }: { isSuperuser?: b
                       <>
                         <button
                           onClick={() => saveEdit(c)}
-                          disabled={busyId === c.id || !editCode.trim()}
+                          disabled={busyId === c.id || !editCode.trim() || !editDesc.trim()}
                           className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold disabled:opacity-50"
                         >
                           Save

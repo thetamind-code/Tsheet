@@ -418,7 +418,7 @@ export default function App() {
       // An admin sees everyone; a manager sees only the people and projects under them.
       if (page === "hierarchy") return <HierarchyPage scoped={!isAdmin(currentUser)} />;
       if (page === "notification-settings" && isAdmin(currentUser)) return <NotificationSettingsPage />;
-      if (page === "bill-codes") return <BillCodesPage isSuperuser={isSuperuser(currentUser)} />;
+      if (page === "bill-codes") return <BillCodesPage isSuperuser={isSuperuser(currentUser)} userId={currentUser.id} />;
       if (page === "assign-role") return isAdmin(currentUser) ? <AssignRolePage canGrantAdmin={isSuperuser(currentUser)} /> : <ManagerDashboard onReview={handleReview} onOpenMyTimesheet={(week) => {
           setMyWeek(week);
           setPage("timesheets");
@@ -448,7 +448,7 @@ export default function App() {
     if (page === "pricing") return isAdmin(currentUser) ? <PricingPage isAdmin={true} isSuperuser={isSuperuser(currentUser)} /> : <EmployeeDashboard user={currentUser} onOpenTimesheet={() => setPage("timesheets")} />;
     if (page === "branding") return isSuperuser(currentUser) ? <BrandingPage /> : <EmployeeDashboard user={currentUser} onOpenTimesheet={() => setPage("timesheets")} />;
     if (page === "feature-management") return isSuperuser(currentUser) ? <div className="max-w-5xl"><FeatureManagementPanel /></div> : <EmployeeDashboard user={currentUser} onOpenTimesheet={() => setPage("timesheets")} />;
-    if (page === "bill-codes") return isAdmin(currentUser) ? <BillCodesPage isSuperuser={isSuperuser(currentUser)} /> : <EmployeeDashboard user={currentUser} onOpenTimesheet={() => setPage("timesheets")} />;
+    if (page === "bill-codes") return isAdmin(currentUser) ? <BillCodesPage isSuperuser={isSuperuser(currentUser)} userId={currentUser.id} isAdmin /> : <EmployeeDashboard user={currentUser} onOpenTimesheet={() => setPage("timesheets")} />;
     if (page === "assign-role") return isAdmin(currentUser) ? <AssignRolePage canGrantAdmin={isSuperuser(currentUser)} /> : <EmployeeDashboard user={currentUser} onOpenTimesheet={() => setPage("timesheets")} />;
     if (page === "project-assignment") return isAdmin(currentUser) ? <ProjectAssignmentPage /> : <EmployeeDashboard user={currentUser} onOpenTimesheet={() => setPage("timesheets")} />;
     if (page === "project-roles") return isAdmin(currentUser) ? <ProjectRolesPage isSuperuser={isSuperuser(currentUser)} /> : <EmployeeDashboard user={currentUser} onOpenTimesheet={() => setPage("timesheets")} />;

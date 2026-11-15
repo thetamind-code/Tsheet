@@ -29,15 +29,33 @@ def get_role_by_name_ci(db: Database, name: str) -> Optional[dict]:
     return db.fetch_one("SELECT * FROM roles WHERE LOWER(name) = LOWER(?)", (name,))
 
 
+POSITION_PREFIX = "POS-"
+
+
+def next_position_code(db: Database) -> str:
+    """The next free POS-0001 style code: one past the highest number already used."""
+    top = 0
+    for r in db.fetch_all("SELECT position_code FROM roles WHERE position_code LIKE ?", (POSITION_PREFIX + "%",)):
+        tail = (r["position_code"] or "")[len(POSITION_PREFIX):]
+        if tail.isdigit():
+            top = max(top, int(tail))
+    return f"{POSITION_PREFIX}{top + 1:04d}"
+
+
+def get_by_position_code(db: Database, position_code: str) -> Optional[dict]:
+    return db.fetch_one("SELECT id FROM roles WHERE LOWER(position_code) = LOWER(?)", (position_code,))
+
+
 def create_role(
     db: Database, *, name: str, description: Optional[str], base_role: str, organization_id: Optional[str] = None,
-    created_by: Optional[str] = None,
+    created_by: Optional[str] = None, position_code: Optional[str] = None,
 ) -> dict:
     role_id = new_uuid()
     now = utcnow_iso()
+    position_code = (position_code or "").strip() or next_position_code(db)
     db.execute_write(
-        "INSERT INTO roles (id, name, description, base_role, organization_id, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (role_id, name, description, base_role, organization_id, created_by, now, now),
+        "INSERT INTO roles (id, name, position_code, description, base_role, organization_id, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (role_id, name, position_code, description, base_role, organization_id, created_by, now, now),
     )
     return get_role(db, role_id)
 

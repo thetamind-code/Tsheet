@@ -98,7 +98,10 @@ export default function CreateRolePanel({
               {roles.map((r) => (
                 <div key={r.id} className="flex items-center gap-3 px-3 py-2">
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-ink truncate">{r.name}</p>
+                    <p className="text-sm font-medium text-ink truncate">
+                      {r.position_code && <span className="mr-2 font-mono text-[11px] font-semibold text-ink-soft">{r.position_code}</span>}
+                      {r.name}
+                    </p>
                     {r.description && <p className="text-xs text-ink-soft truncate">{r.description}</p>}
                   </div>
                   {isSuperuser && (
@@ -141,6 +144,8 @@ function SingleRoleForm({ onCreated, orgs }: { onCreated: () => void; orgs: Orga
   const [orgId, setOrgId] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [posCode, setPosCode] = useState("");
+  const [nextCode, setNextCode] = useState("");
   const [baseRole, setBaseRole] = useState<"employee" | "manager">("employee");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -152,9 +157,11 @@ function SingleRoleForm({ onCreated, orgs }: { onCreated: () => void; orgs: Orga
     setError(null);
     setDone(null);
     try {
-      const r = await rolesApi.create(name.trim(), baseRole, description.trim() || undefined, orgs ? orgId || null : null);
-      setDone(`Created the "${r.name}" role.`);
+      const r = await rolesApi.create(name.trim(), baseRole, description.trim() || undefined, orgs ? orgId || null : null, posCode.trim());
+      setDone(`Created the "${r.name}" position${r.position_code ? ` (${r.position_code})` : ""}.`);
       setName("");
+      setPosCode("");
+      rolesApi.nextCode().then((n) => setNextCode(n.position_code)).catch(() => {});
       setDescription("");
       setBaseRole("employee");
       setOrgId("");
@@ -168,10 +175,17 @@ function SingleRoleForm({ onCreated, orgs }: { onCreated: () => void; orgs: Orga
 
   const input = "mt-1 w-full h-9 px-2.5 rounded-md border border-line text-sm text-ink bg-surface";
   const label = "text-[11px] font-medium text-ink-soft";
+  useEffect(() => {
+    rolesApi.nextCode().then((n) => setNextCode(n.position_code)).catch(() => {});
+  }, []);
 
   return (
     <div className="space-y-4">
-      <div className="grid sm:grid-cols-[2fr_1fr] gap-3">
+      <div className="grid sm:grid-cols-[1fr_2fr_1fr] gap-3">
+        <div>
+          <label className={label}>Position code</label>
+          <input value={posCode} onChange={(e) => setPosCode(e.target.value)} placeholder={nextCode ? `Auto: ${nextCode}` : "Auto-generated"} maxLength={40} className={`${input} font-mono`} />
+        </div>
         <div>
           <label className={label}>Role name *</label>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Team Lead" className={input} />

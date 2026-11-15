@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS bill_codes (
 CREATE TABLE IF NOT EXISTS roles (
     id                  TEXT PRIMARY KEY,
     name                TEXT NOT NULL UNIQUE,
+    position_code       TEXT,                   -- POS-0001, auto-generated unless typed; unique
     description         TEXT,
     base_role           TEXT NOT NULL CHECK (base_role IN ('employee', 'manager', 'admin')) DEFAULT 'employee',
     -- The organization this role belongs to; NULL = not assigned to one yet (superuser-only until it is).
@@ -160,6 +161,7 @@ CREATE INDEX IF NOT EXISTS idx_project_members_user_id ON project_members(user_i
 -- app/services/assignment_service.py).
 CREATE TABLE IF NOT EXISTS project_assignments (
     id                  TEXT PRIMARY KEY,
+    assignment_code     TEXT,                   -- ASN-0001, auto-generated; unique
     project_id          TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     user_id             TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role_id             TEXT NOT NULL REFERENCES roles(id) ON DELETE RESTRICT,
@@ -170,6 +172,8 @@ CREATE TABLE IF NOT EXISTS project_assignments (
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_project_assignments_code ON project_assignments(assignment_code);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_roles_position_code ON roles(position_code);
 CREATE INDEX IF NOT EXISTS idx_project_assignments_project_id ON project_assignments(project_id);
 CREATE INDEX IF NOT EXISTS idx_project_assignments_user_id ON project_assignments(user_id);
 

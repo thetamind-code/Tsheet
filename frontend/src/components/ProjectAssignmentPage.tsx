@@ -106,7 +106,7 @@ export default function ProjectAssignmentPage({ managerId }: { managerId?: strin
         start_date: startDate,
         end_date: endDate,
       });
-      setNotice(`${created.user_name} assigned as ${created.role_name} on ${created.project_name} (bill code ${created.bill_code}).`);
+      setNotice(`${created.assignment_code ? `${created.assignment_code}: ` : ""}${created.user_name} assigned as ${created.role_name} on ${created.project_name} (bill code ${created.bill_code}).`);
       setUserId("");
       setRoleId("");
       setStartDate("");
@@ -133,7 +133,7 @@ export default function ProjectAssignmentPage({ managerId }: { managerId?: strin
 
   return (
     <div className="space-y-5">
-      <Panel title="Create Assignment" subtitle="Assign a user to a project in a project role. The role's bill code is applied automatically.">
+      <Panel title="Create Assignment" subtitle="Assign a user to a project and choose the bill code they work under. Its position and rate are applied automatically.">
         <div className="p-5 space-y-4">
           {error && <p className="text-sm text-danger">{error}</p>}
           {notice && <p className="text-sm text-success">{notice}</p>}
@@ -196,7 +196,7 @@ export default function ProjectAssignmentPage({ managerId }: { managerId?: strin
             </label>
 
             <label className="block text-xs font-medium text-ink-soft sm:col-span-2">
-              Project role
+              Assign Bill Code
               <select
                 value={roleId}
                 onChange={(e) => setRoleId(e.target.value)}
@@ -209,8 +209,8 @@ export default function ProjectAssignmentPage({ managerId }: { managerId?: strin
                     : projectBills === null
                     ? "Loading…"
                     : mappedRoles.length === 0
-                    ? "No roles are mapped to bill codes on this project"
-                    : "Select a project role…"}
+                    ? "No positions are mapped to bill codes on this project"
+                    : "Select a bill code…"}
                 </option>
                 {mappedRoles.map((b) => (
                   <option key={b.role_id!} value={b.role_id!}>
@@ -220,7 +220,7 @@ export default function ProjectAssignmentPage({ managerId }: { managerId?: strin
               </select>
               {projectId && projectBills !== null && mappedRoles.length === 0 && (
                 <span className="block text-[11px] text-danger mt-1">
-                  Open this project's Edit dialog on the Projects page and choose a role for at least one bill code.
+                  Open this project's Edit dialog on the Projects page and choose a position for at least one bill code.
                 </span>
               )}
             </label>
@@ -262,7 +262,7 @@ export default function ProjectAssignmentPage({ managerId }: { managerId?: strin
             <table className="w-full">
               <thead>
                 <tr className="border-b border-line bg-paper">
-                  {["User", "Role", "Bill code", "Start", "End", ""].map((h) => (
+                  {["Code", "User", "Position", "Bill code", "Start", "End", ""].map((h) => (
                     <th key={h} className="text-left text-[11px] font-semibold text-ink-soft px-4 py-3 uppercase tracking-wide">
                       {h}
                     </th>
@@ -272,6 +272,7 @@ export default function ProjectAssignmentPage({ managerId }: { managerId?: strin
               <tbody>
                 {assignments.map((a) => (
                   <tr key={a.id} className="border-b border-line last:border-0 text-sm text-ink">
+                    <td className="px-4 py-3 font-mono text-xs font-semibold text-ink-soft whitespace-nowrap">{a.assignment_code ?? "—"}</td>
                     <td className="px-4 py-3">
                       <p className="font-medium">{a.user_name}</p>
                       <p className="text-xs text-ink-soft">{a.user_email}</p>

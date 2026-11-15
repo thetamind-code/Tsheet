@@ -26,6 +26,13 @@ def list_bill_codes(db: Database, user: dict) -> list[BillCodeOut]:
     return [_out(r) for r in bill_code_repo.list_bill_codes(db) if visible(r, user, allowed)]
 
 
+def get_bill_code(db: Database, bill_code_id: str, user: dict) -> BillCodeOut:
+    row = bill_code_repo.get_bill_code(db, bill_code_id)
+    if not row:
+        raise NotFoundError("Bill code not found.")
+    return _out(row)
+
+
 def create_bill_code(
     db: Database, *, code: str, description: Optional[str], is_active: bool, bill_type: str = "billable",
     actor: Optional[dict] = None, organization_id: Optional[str] = None,
