@@ -2,7 +2,7 @@
 // and Employee/Manager -> Admin. Granting or removing Admin is superuser-only
 // (`canGrantAdmin`); the superuser account itself is never listed or editable.
 // Every write here is re-checked server-side.
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Avatar, Panel, StatusBadge, XIcon } from "../lib/ui";
 import { ApiError, organizationsApi, roleLabel, usersApi, type OrganizationOut, type Role, type User } from "../lib/api";
 import CreateUserPanel from "./CreateUserPanel";
