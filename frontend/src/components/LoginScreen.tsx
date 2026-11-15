@@ -17,8 +17,8 @@ const features = [
 ];
 
 export default function LoginScreen({ onLogin, onForgotPassword, initialError }: LoginScreenProps) {
-  const [email, setEmail] = useState("john.smith@company.com");
-  const [password, setPassword] = useState("Password123!");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError ?? null);
 
@@ -46,6 +46,12 @@ export default function LoginScreen({ onLogin, onForgotPassword, initialError }:
     window.location.href = oauthStartUrl("google");
   }
 
+  function handleAppleSignIn() {
+    // Real top-level navigation, same as Google: the backend sends the browser to Apple's sign-in page, Apple
+    // POSTs back to the backend, and the backend redirects here with the tokens in the URL fragment.
+    window.location.href = oauthStartUrl("apple");
+  }
+
   function handleOAuthPlaceholder(provider: string) {
     setError(`${provider} sign-in requires real OAuth credentials — use email/password with a demo account instead.`);
   }
@@ -69,8 +75,7 @@ export default function LoginScreen({ onLogin, onForgotPassword, initialError }:
             <Logo height={55} chip={false} />
           </div>
           <h1 className="text-4xl font-semibold text-sidebar-fg leading-tight mb-4 max-w-md">
-           
-            Tsheet - Unlock More Value.
+            iPM — Add More Synergy. Unlock More Value.
           </h1>
           <p className="text-sidebar-fg-muted text-base leading-relaxed max-w-sm">
             Log hours, route approvals, and see where every hour on a project
@@ -102,6 +107,7 @@ export default function LoginScreen({ onLogin, onForgotPassword, initialError }:
             <p className="text-ink-soft text-sm mb-8">Sign in to manage your timesheets</p>
 
             {/* Google is wired to real OAuth (see GOOGLE_CLIENT_ID in backend/.env).
+                Apple is wired to real OAuth too (APPLE_* in backend/.env).
                 Microsoft stays a placeholder until real credentials are configured. */}
             <div className="space-y-3 mb-6">
               <button
@@ -129,6 +135,15 @@ export default function LoginScreen({ onLogin, onForgotPassword, initialError }:
                 </svg>
                 Continue with Microsoft
               </button>
+              <button
+                onClick={handleAppleSignIn}
+                className="w-full flex items-center justify-center gap-3 h-10 rounded-md border border-line bg-surface text-ink text-sm font-medium hover:bg-paper transition-colors"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701" />
+                </svg>
+                Continue with Apple
+              </button>
             </div>
 
             <div className="flex items-center gap-3 mb-6">
@@ -143,6 +158,8 @@ export default function LoginScreen({ onLogin, onForgotPassword, initialError }:
                 <label className="block text-xs font-medium text-ink-soft mb-1.5">Email</label>
                 <input
                   type="email"
+                  autoComplete="username"
+                  placeholder="you@company.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && submit()}
@@ -153,6 +170,8 @@ export default function LoginScreen({ onLogin, onForgotPassword, initialError }:
                 <label className="block text-xs font-medium text-ink-soft mb-1.5">Password</label>
                 <input
                   type="password"
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && submit()}

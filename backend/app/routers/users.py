@@ -75,7 +75,16 @@ def create_user(payload: UserCreate, current_user: dict = Depends(require_admin)
 
 # Declared before "/{user_id}" below so "import-template" isn't read as a user id.
 @router.get("/import-template")
-def download_import_template(current_user: dict = Depends(require_admin)):
+def download_import_template(
+    format: str = Query(default="xlsx", pattern="^(xlsx|csv)$"),
+    current_user: dict = Depends(require_admin),
+):
+    if format == "csv":
+        return Response(
+            content=user_import_service.build_template_csv(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="tsheet-user-import-template.csv"'},
+        )
     return Response(
         content=user_import_service.build_template(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -89,7 +98,7 @@ def import_users(
     current_user: dict = Depends(require_admin),
     db: Database = Depends(get_db),
 ):
-    """Bulk-create accounts from the .xlsx template. Rows that fail
+    """Bulk-create accounts from the .xlsx or .csv template. Rows that fail
     validation are reported per row; the valid ones are still created."""
     return user_import_service.import_users(db, file.file.read(), actor=current_user)
 

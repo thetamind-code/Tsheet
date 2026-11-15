@@ -131,6 +131,8 @@ class UserImportRowResult(BaseModel):
     status: Literal["created", "failed"]
     error: Optional[str] = None
     temporary_password: Optional[str] = None
+    license_assigned: Optional[bool] = None
+    license_message: Optional[str] = None
 
 
 class UserImportOut(BaseModel):

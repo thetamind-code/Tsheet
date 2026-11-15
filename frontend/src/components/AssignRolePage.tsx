@@ -2,7 +2,7 @@
 // and Employee/Manager -> Admin. Granting or removing Admin is superuser-only
 // (`canGrantAdmin`); the superuser account itself is never listed or editable.
 // Every write here is re-checked server-side.
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Avatar, Panel, StatusBadge, XIcon } from "../lib/ui";
 import { ApiError, organizationsApi, roleLabel, usersApi, type OrganizationOut, type Role, type User } from "../lib/api";
 import CreateUserPanel from "./CreateUserPanel";
@@ -229,6 +229,56 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
     }
   }
 
+  // Everyone's organization: an Admin's own, otherwise that of whoever they (ultimately) report to.
+  const orgNameOf = (u: User): string => {
+    const byId = new Map((users ?? []).map((x) => [x.id, x]));
+    let cur: User | undefined = u;
+    for (let hops = 0; cur && hops < 20; hops++) {
+      if (cur.organization_id) return orgs.find((o) => o.id === cur!.organization_id)?.name ?? "";
+      cur = cur.manager_id ? byId.get(cur.manager_id) : undefined;
+    }
+    return "";
+  };
+
+  type SortKey = "user" | "status" | "role" | "reports" | "org";
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
+  function toggleSort(key: SortKey) {
+    setSort((prev) => (prev && prev.key === key ? { key, dir: prev.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
+  }
+  const sortedUsers = (() => {
+    const list = users ?? [];
+    if (!sort) return list;
+    const byId = new Map(list.map((x) => [x.id, x]));
+    const rank = { admin: 0, manager: 1, employee: 2 } as Record<string, number>;
+    const val = (u: User): string | number => {
+      switch (sort.key) {
+        case "user": return u.full_name.toLowerCase();
+        case "status": return u.is_active === false ? 1 : 0;
+        case "role": return rank[u.role] ?? 9;
+        case "reports": return (u.manager_id ? byId.get(u.manager_id)?.full_name ?? "" : "").toLowerCase() || "\uffff";
+        case "org": return orgNameOf(u).toLowerCase() || "\uffff";
+      }
+    };
+    return [...list].sort((a, b) => {
+      const x = val(a), y = val(b);
+      const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+      return c * sort.dir || a.full_name.localeCompare(b.full_name);
+    });
+  })();
+  const sortHead = (key: SortKey, label: string) => (
+    <button
+      type="button"
+      onClick={() => toggleSort(key)}
+      className="inline-flex items-center gap-1 uppercase tracking-wide text-left hover:text-ink transition-colors"
+      title={`Sort by ${label}`}
+    >
+      {label}
+      <span className={sort?.key === key ? "text-ink" : "text-ink-faint/60"} aria-hidden>
+        {sort?.key === key ? (sort.dir === 1 ? "▲" : "▼") : "↕"}
+      </span>
+    </button>
+  );
+
   const managers = (users ?? []).filter((u) => u.role === "manager");
   // Who someone can report to: any manager, or an admin (e.g. the first manager under an admin).
   const reportTargets = (users ?? []).filter((u) => u.role === "manager" || u.role === "admin");
@@ -237,7 +287,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
     <div className="space-y-4">
     <CreateUserPanel managers={reportTargets} onCreated={reload} />
     <Panel
-      title="Assign Access Level"
+      title="Edit User"
       subtitle="Change a user's access level (Employee, Manager, Admin) or choose who each employee or manager reports to."
     >
       {canGrantAdmin && (
@@ -274,15 +324,15 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
         <div className="overflow-x-auto">
           <div className="min-w-[1200px]">
             <div className={`${ROW} py-2 bg-paper border-b border-line text-[11px] font-semibold uppercase tracking-wide text-ink-soft`}>
-              <span>User</span>
-              <span>Status</span>
-              <span>Access Level</span>
-              <span>Reports To</span>
-              <span>Organization</span>
+              {sortHead("user", "User")}
+              {sortHead("status", "Status")}
+              {sortHead("role", "Access Level")}
+              {sortHead("reports", "Reports To")}
+              {sortHead("org", "Org")}
               <span>Change Access</span>
             </div>
             <div className="divide-y divide-line">
-              {users.map((u) => {
+              {sortedUsers.map((u) => {
                 const managerPicked = managerPicks[u.id] ?? u.manager_id ?? "";
                 const managerUnchanged = managerPicked === (u.manager_id ?? "");
                 const canReport = u.role === "employee" || u.role === "manager";
@@ -355,7 +405,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
                     </div>
                     <div className="flex items-center gap-2">
                       {u.role !== "admin" ? (
-                        <span className="text-xs text-ink-faint">—</span>
+                        <span className="text-xs text-ink-soft">{orgNameOf(u) || "—"}</span>
                       ) : canGrantAdmin ? (
                         <>
                           <select
@@ -421,7 +471,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
                           </button>
                         ))}
                       {u.role === "admin" && !canGrantAdmin && (
-                        <span className="text-[11px] text-ink-faint">Contact support@thetamindlabs.com for assistance.</span>
+                        <span className="text-[11px] text-ink-faint">Contact Product Administrator can update the Organization Administrator details</span>
                       )}
                       {(canGrantAdmin || u.role !== "admin") && (
                         <button

@@ -233,10 +233,10 @@ function BulkImport({ onCreated }: { onCreated: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<UserImportOut | null>(null);
 
-  async function getTemplate() {
+  async function getTemplate(format: "xlsx" | "csv") {
     setError(null);
     try {
-      downloadFile("tsheet-user-import-template.xlsx", await usersApi.importTemplate());
+      downloadFile(`tsheet-user-import-template.${format}`, await usersApi.importTemplate(format));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't download the template.");
     }
@@ -262,10 +262,10 @@ function BulkImport({ onCreated }: { onCreated: () => void }) {
 
   function downloadResults() {
     if (!result) return;
-    const lines = [["Row", "Full Name", "Email", "Role", "Status", "Temporary Password", "Error"].join(",")];
+    const lines = [["Row", "Full Name", "Email", "Access Level", "Status", "Temporary Password", "License", "Error"].join(",")];
     for (const r of result.results) {
       lines.push(
-        [String(r.row), csvCell(r.full_name), csvCell(r.email), csvCell(r.role), r.status, csvCell(r.temporary_password), csvCell(r.error)].join(",")
+        [String(r.row), csvCell(r.full_name), csvCell(r.email), csvCell(r.role), r.status, csvCell(r.temporary_password), csvCell(r.license_message), csvCell(r.error)].join(",")
       );
     }
     downloadFile("tsheet-import-results.csv", new Blob([lines.join("\n")], { type: "text/csv" }));
@@ -276,19 +276,26 @@ function BulkImport({ onCreated }: { onCreated: () => void }) {
       <ol className="text-xs text-ink-soft space-y-1 list-decimal pl-4">
         <li>
           Download the template and fill one user per row.{" "}
-          <button onClick={getTemplate} className="font-medium text-primary hover:text-primary-hover underline">
+          <button onClick={() => getTemplate("xlsx")} className="font-medium text-ink underline hover:text-primary">
             Download template (.xlsx)
           </button>
+          {" or "}
+          <button onClick={() => getTemplate("csv")} className="font-medium text-ink underline hover:text-primary">
+            (.csv)
+          </button>
         </li>
-        <li>Columns: Full Name, Email and Manager Email (the Manager or Admin they report to) are required; Role and Password are optional (blank passwords are generated).</li>
-        <li>Upload the saved file below — up to 500 users at a time.</li>
+        <li>
+          Columns match the Create user form: Full Name, Email and Reports To (the Manager or Admin's email) are required; Access Level (Employee or Manager),
+          Password (blank = generated) and Assign License (Yes or No, blank = Yes) are optional.
+        </li>
+        <li>Upload the saved .xlsx or .csv file below — up to 500 users at a time.</li>
       </ol>
 
       <div className="flex flex-wrap items-center gap-3">
         <input
           ref={fileRef}
           type="file"
-          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           onChange={(e) => {
             setFile(e.target.files?.[0] ?? null);
             setResult(null);
@@ -341,6 +348,9 @@ function BulkImport({ onCreated }: { onCreated: () => void }) {
                               {" "}
                               · <code className="font-mono text-ink">{r.temporary_password}</code>
                             </>
+                          )}
+                          {r.license_message && (
+                            <span className={`block text-[11px] ${r.license_assigned ? "text-success" : "text-warning"}`}>{r.license_message}</span>
                           )}
                         </span>
                       ) : (

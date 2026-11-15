@@ -469,7 +469,7 @@ def assign_user_to_code(db: Database, code_id: str, user_id: str, actor: Optiona
     return _assemble_code(db, code, with_assignments=True)
 
 
-def assign_new_user_seat(db: Database, user_id: str, actor: dict) -> tuple[bool, str]:
+def assign_new_user_seat(db: Database, user_id: str, actor: Optional[dict]) -> tuple[bool, str]:
     """Give a just-created user a seat on a valid license of their organization. Never raises: when nothing
     valid is available the user simply stays without a seat (and the message says why)."""
     from app.repositories import user_repo

@@ -1,6 +1,6 @@
 """
 Superuser-side account creation: one user at a time, or in bulk from an
-.xlsx file filled in from the downloadable template.
+.xlsx or .csv file filled in from the downloadable template.
 
 Passwords: a row/form may supply one (checked against the normal password
 policy); left blank, a strong temporary password is generated and returned
@@ -31,7 +31,20 @@ from app.services import org_scope
 MAX_IMPORT_ROWS = 500
 MAX_IMPORT_BYTES = 2 * 1024 * 1024
 
-TEMPLATE_HEADERS = ["Full Name", "Email", "Role", "Manager Email", "Password"]
+# Same fields, same order and same wording as the "Create user" form.
+TEMPLATE_HEADERS = ["Full Name", "Email", "Access Level", "Reports To (Manager/Admin Email)", "Password", "Assign License"]
+# Header spellings accepted on upload (lower-case) -> canonical field. Older templates keep working.
+_ALIASES = {
+    "full name": "name", "name": "name",
+    "email": "email", "email address": "email",
+    "access level": "role", "role": "role",
+    "reports to (manager/admin email)": "manager", "reports to": "manager", "reports to email": "manager",
+    "manager email": "manager", "manager": "manager",
+    "password": "password", "password (optional)": "password",
+    "assign license": "license", "assign license seat": "license", "license": "license",
+}
+_YES = {"", "yes", "y", "true", "1"}
+_NO = {"no", "n", "false", "0"}
 _EMAIL = TypeAdapter(EmailStr)
 
 
@@ -113,40 +126,58 @@ def create_user(
 
 # ------------------------------- Template --------------------------------
 
+_EXAMPLE = ["Jane Doe", "jane.doe@example.com", "Employee", "manager@example.com", "", "Yes"]
+
+
+def build_template_csv() -> bytes:
+    import csv
+    from io import StringIO
+    buf = StringIO()
+    w = csv.writer(buf)
+    w.writerow(TEMPLATE_HEADERS)
+    w.writerow(_EXAMPLE)  # example row: delete or overwrite
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")  # BOM so Excel reads it as UTF-8
+
+
 def build_template() -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = "Users"
     ws.append(TEMPLATE_HEADERS)
-    ws.append(["Jane Doe", "jane.doe@example.com", "employee", "manager@example.com", ""])  # example row — delete or overwrite
+    ws.append(_EXAMPLE)  # example row — delete or overwrite
 
     head_fill = PatternFill("solid", fgColor="1F3558")
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = head_fill
         cell.alignment = Alignment(vertical="center")
-    for col, width in zip("ABCDE", (26, 34, 14, 34, 24)):
+    for col, width in zip("ABCDEF", (26, 34, 16, 38, 24, 16)):
         ws.column_dimensions[col].width = width
     ws.freeze_panes = "A2"
     for cell in ws[2]:
         cell.font = Font(italic=True, color="888888")
 
-    dv = DataValidation(type="list", formula1='"employee,manager"', allow_blank=True)
-    dv.error = "Role must be employee or manager."
+    dv = DataValidation(type="list", formula1='"Employee,Manager"', allow_blank=True)
+    dv.error = "Access Level must be Employee or Manager."
     ws.add_data_validation(dv)
     dv.add(f"C2:C{MAX_IMPORT_ROWS + 1}")
+    dv2 = DataValidation(type="list", formula1='"Yes,No"', allow_blank=True)
+    dv2.error = "Assign License must be Yes or No."
+    ws.add_data_validation(dv2)
+    dv2.add(f"F2:F{MAX_IMPORT_ROWS + 1}")
 
     info = wb.create_sheet("Instructions")
     lines = [
-        ("How to use this template", True),
+        ("How to use this template (same fields as the Create user form)", True),
         ("1. Fill one user per row on the 'Users' sheet. The grey example row can be overwritten or deleted.", False),
         ("2. Full Name and Email are required.", False),
-        ("3. Role: 'employee' or 'manager'. Leave blank for employee.", False),
-        ("4. Manager Email (required): the email of an EXISTING Manager or Admin this person reports to.", False),
+        ("3. Access Level: Employee or Manager. Leave blank for Employee.", False),
+        ("4. Reports To (required): the email of an EXISTING Manager or Admin this person reports to.", False),
         ("5. Password (optional): leave blank and a strong temporary password is generated for you.", False),
         ("   If you do set one: at least 10 characters with upper & lower case, a number and a symbol.", False),
-        (f"6. Up to {MAX_IMPORT_ROWS} users per file. Save as .xlsx and upload it on the Assign Role page.", False),
-        ("7. Importing creates accounts only — assign license seats afterwards on the Activation Codes page.", False),
+        ("6. Assign License: Yes or No (blank = Yes). A seat is assigned only if your organization has a valid", False),
+        ("   license with a free seat; otherwise the user is still created, without a seat.", False),
+        (f"7. Up to {MAX_IMPORT_ROWS} users per file. Save as .xlsx or .csv and upload it with Bulk import.", False),
     ]
     for text, bold in lines:
         info.append([text])
@@ -165,28 +196,47 @@ def _cell(v) -> str:
     return "" if v is None else str(v).strip()
 
 
+def _read_rows(data: bytes) -> list[tuple]:
+    """All rows (header first) of an .xlsx (zip signature) or a .csv/.txt upload."""
+    if data[:2] == b"PK":
+        try:
+            wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
+        except Exception:
+            raise AppError("Couldn't read that file — upload the .xlsx or .csv made from the template.", code="BAD_FILE")
+        ws = wb["Users"] if "Users" in wb.sheetnames else wb.worksheets[0]
+        return list(ws.iter_rows(values_only=True))
+    import csv
+    from io import StringIO
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")  # CSVs saved by older Excel versions
+    if not text.strip():
+        return []
+    first = text.splitlines()[0]
+    delim = max(",;\t", key=first.count)  # Excel in some regions saves CSV with ';'
+    return [tuple(r) for r in csv.reader(StringIO(text), delimiter=delim)]
+
+
 def import_users(db: Database, data: bytes, actor: Optional[dict] = None) -> UserImportOut:
     if len(data) > MAX_IMPORT_BYTES:
         raise AppError("That file is too large (2 MB max).", code="FILE_TOO_LARGE", status_code=413)
-    try:
-        wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
-    except Exception:
-        raise AppError("Couldn't read that file — upload an .xlsx made from the template.", code="BAD_FILE")
-
-    ws = wb["Users"] if "Users" in wb.sheetnames else wb.worksheets[0]
-    rows = list(ws.iter_rows(values_only=True))
+    rows = _read_rows(data)
     if not rows:
         raise AppError("That file is empty.", code="BAD_FILE")
 
     header = [_cell(h).lower() for h in rows[0]]
-    wanted = [h.lower() for h in TEMPLATE_HEADERS]
-    missing = [h for h in TEMPLATE_HEADERS[:2] if h.lower() not in header]
+    idx: dict[str, Optional[int]] = {"name": None, "email": None, "role": None, "manager": None, "password": None, "license": None}
+    for i, h in enumerate(header):
+        f = _ALIASES.get(h)
+        if f and idx[f] is None:
+            idx[f] = i
+    missing = [label for key, label in (("name", "Full Name"), ("email", "Email")) if idx[key] is None]
     if missing:
         raise AppError(
             f"Missing required column(s): {', '.join(missing)}. Please use the downloadable template.",
             code="BAD_TEMPLATE",
         )
-    idx = {name: header.index(name) if name in header else None for name in wanted}
 
     def get(row, name) -> str:
         i = idx[name]
@@ -201,9 +251,10 @@ def import_users(db: Database, data: bytes, actor: Optional[dict] = None) -> Use
     results: list[UserImportRowResult] = []
     seen: set[str] = set()
     for n, row in data_rows:
-        full_name, email = get(row, "full name"), get(row, "email")
+        full_name, email = get(row, "name"), get(row, "email")
         role = (get(row, "role") or "employee").lower()
-        mgr_email, password = get(row, "manager email"), get(row, "password")
+        mgr_email, password = get(row, "manager"), get(row, "password")
+        want_license = get(row, "license").lower()
         out = UserImportRowResult(row=n, full_name=full_name or None, email=email or None, role=role, status="failed")
         try:
             if not full_name:
@@ -215,9 +266,11 @@ def import_users(db: Database, data: bytes, actor: Optional[dict] = None) -> Use
             except ValidationError:
                 raise ValueError("That isn't a valid email address.")
             if role not in ("employee", "manager"):
-                raise ValueError("Role must be 'employee' or 'manager'.")
+                raise ValueError("Access Level must be Employee or Manager.")
+            if want_license not in _YES | _NO:
+                raise ValueError("Assign License must be Yes or No.")
             if not mgr_email:
-                raise ValueError("Manager Email is required: the Manager or Admin this person reports to.")
+                raise ValueError("Reports To is required: the email of the Manager or Admin this person reports to.")
             if email.lower() in seen:
                 raise ValueError("This email appears more than once in the file.")
             if password:
@@ -235,6 +288,9 @@ def import_users(db: Database, data: bytes, actor: Optional[dict] = None) -> Use
             out.status = "created"
             out.email = email
             out.temporary_password = created.temporary_password
+            if want_license in _YES:
+                from app.services import licensing_service
+                out.license_assigned, out.license_message = licensing_service.assign_new_user_seat(db, created.user.id, actor)
         except ValueError as e:
             out.error = str(e)
         except AppError as e:
