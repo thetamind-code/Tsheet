@@ -23,6 +23,9 @@ export interface User {
   manager_id: string | null;
   is_superuser: boolean;
   is_active?: boolean; // false = disabled: can't sign in
+  removed_at?: string | null; // set = removed from the organization (listed under "Removed users")
+  archived_at?: string | null; // set = archived, queued for the data-purging job
+  purge_status?: string | null; // "pending" until the purge job has handled the archived user
   role_id?: string | null; // custom role label, if any (see rolesApi)
   organization_id?: string | null; // the one organization an Admin is tied to (set by the superuser)
   auth_provider: "local" | "google" | "microsoft" | "apple";
@@ -555,10 +558,14 @@ async function postForBlob(path: string, body: unknown, _retried = false): Promi
 }
 
 export const usersApi = {
-  list: (role?: Role, opts?: { unassigned?: boolean; unassigned_project?: boolean; organization_id?: string }) =>
+  list: (role?: Role, opts?: { unassigned?: boolean; unassigned_project?: boolean; organization_id?: string; removed?: boolean }) =>
     request<User[]>("/users", {
-      query: { role, unassigned: opts?.unassigned, unassigned_project: opts?.unassigned_project, organization_id: opts?.organization_id },
+      query: { role, unassigned: opts?.unassigned, unassigned_project: opts?.unassigned_project, organization_id: opts?.organization_id, removed: opts?.removed },
     }),
+  // Remove from the organization (can't sign in, seat released), undo it, or archive a removed user for data purging.
+  removeFromOrg: (userId: string) => request<User>(`/users/${userId}/remove`, { method: "POST" }),
+  restore: (userId: string) => request<User>(`/users/${userId}/restore`, { method: "POST" }),
+  archive: (userId: string) => request<User>(`/users/${userId}/archive`, { method: "POST" }),
   get: (userId: string) => request<User>(`/users/${userId}`),
   // Superuser only. `password` blank/omitted → the server generates a
   // temporary one and returns it once in `temporary_password`.

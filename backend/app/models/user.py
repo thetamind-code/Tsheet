@@ -28,6 +28,11 @@ class UserOut(BaseModel):
     role_id: Optional[str] = None  # custom role label, if any — see app/models/role.py
     organization_id: Optional[str] = None  # the one organization an Admin is tied to (set by the superuser)
     is_active: bool = True
+    # Removed = can't sign in, seat released, listed under "Removed users". Archived = removed and queued
+    # for the data-purging job (purge_status "pending" until that job has run).
+    removed_at: Optional[datetime] = None
+    archived_at: Optional[datetime] = None
+    purge_status: Optional[str] = None
     auth_provider: Literal["local", "google", "microsoft", "apple"]
     created_at: datetime
     updated_at: datetime

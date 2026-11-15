@@ -163,14 +163,14 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
           )}
         </div>
         <div className="sm:col-span-2">
-          <label className={label}>Password (optional)</label>
+          <label className={label}>Password</label>
           <input
             type="text"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Leave blank to generate a strong temporary password"
             autoComplete="off"
-            className={`${input} font-mono`}
+            className={input}
           />
         </div>
         <label className="sm:col-span-2 flex items-start gap-2 text-sm text-ink cursor-pointer">

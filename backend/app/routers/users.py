@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import Response
 
-from app.core.security import verify_password, hash_password
+from app.core.security import verify_password, hash_password, utcnow_iso
 from app.db.database import Database, get_db
 from app.dependencies import get_current_user, is_admin, is_superuser, require_roles, require_admin, require_superuser
 from app.gateway.errors import ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
@@ -37,10 +37,13 @@ def list_users(
         default=False, description="Only users not currently a member of any project"
     ),
     organization_id: Optional[str] = Query(default=None, description="Only people who belong to this organization"),
+    removed: bool = Query(default=False, description="List the removed (and archived) users instead (admins only)"),
     current_user: dict = Depends(require_roles("manager", "admin")),
     db: Database = Depends(get_db),
 ):
-    users = user_repo.list_users(db, role=role, unassigned=unassigned, unassigned_project=unassigned_project)
+    if removed and not is_admin(current_user):
+        raise ForbiddenError("You don't have permission to perform this action.")
+    users = user_repo.list_users(db, role=role, unassigned=unassigned, unassigned_project=unassigned_project, removed=removed)
     visible = org_scope.visible_user_ids(db, current_user)
     if visible is not None:
         users = [u for u in users if u["id"] in visible]
@@ -119,6 +122,8 @@ def set_active(user_id: str, payload: ActiveIn, current_user: dict = Depends(req
     org_scope.ensure_user(db, current_user, user_id)
     if not target:
         raise NotFoundError("User not found.")
+    if target.get("removed_at"):
+        raise ConflictError("This user has been removed.")
     if target["id"] == current_user["id"]:
         raise ConflictError("You can't disable your own account.")
     if target.get("is_superuser"):
@@ -128,6 +133,70 @@ def set_active(user_id: str, payload: ActiveIn, current_user: dict = Depends(req
     db.execute_write("UPDATE users SET is_active = ? WHERE id = ?", (1 if payload.is_active else 0, user_id))
     if not payload.is_active:
         db.execute_write("DELETE FROM refresh_tokens WHERE user_id = ?", (user_id,))
+    db.commit()
+    return user_repo.get_by_id(db, user_id)
+
+
+def _removable(db: Database, current_user: dict, user_id: str) -> dict:
+    target = user_repo.get_by_id(db, user_id)
+    org_scope.ensure_user(db, current_user, user_id)
+    if not target:
+        raise NotFoundError("User not found.")
+    if target["id"] == current_user["id"]:
+        raise ConflictError("You can't remove your own account.")
+    if target.get("is_superuser"):
+        raise ForbiddenError("The superuser account can't be removed.")
+    if target["role"] == "admin" and not is_superuser(current_user):
+        raise ForbiddenError("Only the Product Administrator can remove an Organization Administrator.")
+    return target
+
+
+@router.post("/{user_id}/remove", response_model=UserOut)
+def remove_user(user_id: str, current_user: dict = Depends(require_admin), db: Database = Depends(get_db)):
+    """Remove a person from the organization: they can no longer sign in, their license seat is released and
+    they move to the "Removed users" list. Nothing is deleted. Their direct reports must be reassigned first."""
+    target = _removable(db, current_user, user_id)
+    if target.get("removed_at"):
+        raise ConflictError("This user is already removed.")
+    reports = int((db.fetch_one("SELECT COUNT(*) AS c FROM users WHERE manager_id = ? AND removed_at IS NULL", (user_id,)) or {"c": 0})["c"])
+    if reports:
+        raise ConflictError(f"{target['full_name']} still has {reports} direct report{'s' if reports != 1 else ''}. "
+                            "Change who they report to first, then remove this user.")
+    now = utcnow_iso()
+    db.execute_write("UPDATE users SET is_active = 0, removed_at = ?, removed_by = ?, updated_at = ? WHERE id = ?",
+                     (now, current_user["id"], now, user_id))
+    db.execute_write("DELETE FROM license_code_assignments WHERE user_id = ?", (user_id,))
+    db.execute_write("DELETE FROM refresh_tokens WHERE user_id = ?", (user_id,))
+    db.commit()
+    return user_repo.get_by_id(db, user_id)
+
+
+@router.post("/{user_id}/restore", response_model=UserOut)
+def restore_user(user_id: str, current_user: dict = Depends(require_admin), db: Database = Depends(get_db)):
+    """Undo a removal (not possible once archived). The person has to be given a license seat again."""
+    target = _removable(db, current_user, user_id)
+    if not target.get("removed_at"):
+        raise ConflictError("This user isn't removed.")
+    if target.get("archived_at"):
+        raise ConflictError("This user is archived and queued for data purging, so they can't be restored.")
+    db.execute_write("UPDATE users SET is_active = 1, removed_at = NULL, removed_by = NULL, updated_at = ? WHERE id = ?",
+                     (utcnow_iso(), user_id))
+    db.commit()
+    return user_repo.get_by_id(db, user_id)
+
+
+@router.post("/{user_id}/archive", response_model=UserOut)
+def archive_user(user_id: str, current_user: dict = Depends(require_admin), db: Database = Depends(get_db)):
+    """Archive a removed user: marks them for the data-purging job (purge_status = 'pending'). Only marks; the
+    purge job itself does the deleting later."""
+    target = _removable(db, current_user, user_id)
+    if not target.get("removed_at"):
+        raise ConflictError("Remove this user first; only removed users can be archived.")
+    if target.get("archived_at"):
+        raise ConflictError("This user is already archived.")
+    now = utcnow_iso()
+    db.execute_write("UPDATE users SET archived_at = ?, archived_by = ?, purge_status = 'pending', updated_at = ? WHERE id = ?",
+                     (now, current_user["id"], now, user_id))
     db.commit()
     return user_repo.get_by_id(db, user_id)
 

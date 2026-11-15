@@ -50,8 +50,10 @@ def list_users(
     manager_id: Optional[str] = None,
     unassigned: bool = False,
     unassigned_project: bool = False,
+    removed: bool = False,
 ) -> list[dict]:
-    query = "SELECT * FROM users WHERE 1=1"
+    # Removed users are hidden everywhere (pickers, hierarchy…) and only listed when asked for.
+    query = "SELECT * FROM users WHERE removed_at IS NOT NULL" if removed else "SELECT * FROM users WHERE removed_at IS NULL"
     params: list = []
     if role:
         query += " AND role = ?"

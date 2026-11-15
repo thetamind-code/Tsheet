@@ -51,7 +51,12 @@ CREATE TABLE IF NOT EXISTS users (
     role_id             TEXT REFERENCES roles(id) ON DELETE SET NULL,
     organization_id     TEXT REFERENCES organizations(id) ON DELETE SET NULL,
     is_active           INTEGER NOT NULL DEFAULT 1,
-    auth_provider       TEXT NOT NULL CHECK (auth_provider IN ('local', 'google', 'microsoft')) DEFAULT 'local',
+    removed_at          TEXT,
+    removed_by          TEXT,
+    archived_at         TEXT,
+    archived_by         TEXT,
+    purge_status        TEXT,
+    auth_provider       TEXT NOT NULL CHECK (auth_provider IN ('local', 'google', 'microsoft', 'apple')) DEFAULT 'local',
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
@@ -60,7 +65,7 @@ CREATE INDEX IF NOT EXISTS idx_users_manager_id ON users(manager_id);
 CREATE TABLE IF NOT EXISTS oauth_accounts (
     id                  TEXT PRIMARY KEY,
     user_id             TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    provider            TEXT NOT NULL CHECK (provider IN ('google', 'microsoft')),
+    provider            TEXT NOT NULL CHECK (provider IN ('google', 'microsoft', 'apple')),
     provider_user_id    TEXT NOT NULL,
     created_at          TEXT NOT NULL,
     UNIQUE (provider, provider_user_id)

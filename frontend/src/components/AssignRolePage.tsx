@@ -3,7 +3,7 @@
 // (`canGrantAdmin`); the superuser account itself is never listed or editable.
 // Every write here is re-checked server-side.
 import { useEffect, useState } from "react";
-import { Avatar, Panel, StatusBadge } from "../lib/ui";
+import { Avatar, Panel, StatusBadge, XIcon } from "../lib/ui";
 import { ApiError, organizationsApi, roleLabel, usersApi, type OrganizationOut, type Role, type User } from "../lib/api";
 import CreateUserPanel from "./CreateUserPanel";
 
@@ -12,6 +12,7 @@ const ROW = "grid grid-cols-[minmax(220px,1.6fr)_150px_100px_minmax(240px,1.3fr)
 
 export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmin?: boolean }) {
   const [users, setUsers] = useState<User[] | null>(null);
+  const [removedUsers, setRemovedUsers] = useState<User[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [orgs, setOrgs] = useState<OrganizationOut[]>([]);
@@ -109,10 +110,59 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
   }
 
   function reload() {
+    const opts = orgFilter ? { organization_id: orgFilter } : undefined;
     usersApi
-      .list(undefined, orgFilter ? { organization_id: orgFilter } : undefined)
+      .list(undefined, opts)
       .then((all) => setUsers(all.filter((u) => !u.is_superuser)))
       .catch(() => setError("Couldn't load users."));
+    usersApi
+      .list(undefined, { ...opts, removed: true })
+      .then((all) => setRemovedUsers(all.filter((u) => !u.is_superuser)))
+      .catch(() => setRemovedUsers([]));
+  }
+
+  // Remove someone from the organization (they can't sign in, their seat is released); undo / archive from "Removed users".
+  async function handleRemoveUser(user: User) {
+    if (!confirm(`Remove ${user.full_name}? They won't be able to sign in and their license seat is released. You can restore them, or archive them for data purging, from "Removed users".`)) return;
+    setBusyId(user.id);
+    setError(null);
+    try {
+      const updated = await usersApi.removeFromOrg(user.id);
+      setUsers((prev) => (prev ? prev.filter((u) => u.id !== user.id) : prev));
+      setRemovedUsers((prev) => [updated, ...prev]);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't remove that user.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleArchiveUser(user: User) {
+    if (!confirm(`Archive ${user.full_name}? They are marked for the data purging job and can't be restored afterwards.`)) return;
+    setBusyId(user.id);
+    setError(null);
+    try {
+      const updated = await usersApi.archive(user.id);
+      setRemovedUsers((prev) => prev.map((u) => (u.id === user.id ? updated : u)));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't archive that user.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRestoreUser(user: User) {
+    setBusyId(user.id);
+    setError(null);
+    try {
+      await usersApi.restore(user.id);
+      setRemovedUsers((prev) => prev.filter((u) => u.id !== user.id));
+      reload();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't restore that user.");
+    } finally {
+      setBusyId(null);
+    }
   }
 
   useEffect(reload, [orgFilter]);
@@ -371,13 +421,86 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
                           </button>
                         ))}
                       {u.role === "admin" && !canGrantAdmin && (
-                        <span className="text-[11px] text-ink-faint">Only the superuser can change an Admin</span>
+                        <span className="text-[11px] text-ink-faint">Contact Product Administrator can update the Organization Administrator details</span>
+                      )}
+                      {(canGrantAdmin || u.role !== "admin") && (
+                        <button
+                          onClick={() => void handleRemoveUser(u)}
+                          disabled={busyId === u.id}
+                          title="Remove user"
+                          aria-label={`Remove ${u.full_name}`}
+                          className="ml-1 w-8 h-8 inline-flex items-center justify-center rounded-md border border-line text-ink-faint hover:border-danger hover:text-danger hover:bg-danger-bg transition-colors disabled:opacity-50"
+                        >
+                          <XIcon size={13} />
+                        </button>
                       )}
                     </div>
                   </div>
                 );
               })}
             </div>
+          </div>
+        </div>
+      )}
+    </Panel>
+    <Panel
+      title="Removed users"
+      subtitle="People removed from the organization. They can't sign in and no longer use a license seat. Archive a removed user to mark them for the data purging job."
+    >
+      {removedUsers.length === 0 ? (
+        <p className="px-5 py-6 text-sm text-ink-soft">No removed users.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <div className="min-w-[760px]">
+            <div className="grid grid-cols-[minmax(220px,1.6fr)_110px_150px_minmax(200px,1.2fr)_minmax(180px,1fr)] items-center gap-3 px-5 py-2.5 bg-paper border-y border-line text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
+              <div>User</div>
+              <div>Access level</div>
+              <div>Removed on</div>
+              <div>Status</div>
+              <div>Action</div>
+            </div>
+            {removedUsers.map((u) => (
+              <div key={u.id} className="grid grid-cols-[minmax(220px,1.6fr)_110px_150px_minmax(200px,1.2fr)_minmax(180px,1fr)] items-center gap-3 px-5 py-3 border-b border-line last:border-b-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Avatar name={u.full_name} />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-ink truncate">{u.full_name}</p>
+                    <p className="text-[11px] text-ink-soft truncate">{u.email}</p>
+                  </div>
+                </div>
+                <div className="text-sm text-ink-soft">{roleLabel(u)}</div>
+                <div className="text-sm text-ink-soft">{u.removed_at ? new Date(u.removed_at).toLocaleDateString() : "—"}</div>
+                <div>
+                  {u.archived_at ? (
+                    <span className="inline-flex items-center rounded-md bg-warning-bg px-2 py-1 text-[11px] font-medium text-warning">
+                      Archived · {u.purge_status === "pending" ? "marked for data purging" : u.purge_status ?? "purged"}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center rounded-md bg-danger-bg px-2 py-1 text-[11px] font-medium text-danger">Removed</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {!u.archived_at && (
+                    <>
+                      <button
+                        onClick={() => void handleArchiveUser(u)}
+                        disabled={busyId === u.id}
+                        className="px-3 h-8 rounded-md text-xs font-medium border border-primary text-primary hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-50"
+                      >
+                        Archive
+                      </button>
+                      <button
+                        onClick={() => void handleRestoreUser(u)}
+                        disabled={busyId === u.id}
+                        className="px-3 h-8 rounded-md text-xs font-medium border border-line text-ink-soft hover:bg-paper hover:text-ink transition-colors disabled:opacity-50"
+                      >
+                        Restore
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -451,7 +574,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
             className="w-full h-9 rounded-md border border-line bg-surface px-3 text-sm text-ink disabled:opacity-60"
           />
           {editing.auth_provider !== "local" && (
-            <p className="mt-1 text-[11px] text-ink-faint">This account signs in with Google/Microsoft, so the email can't be changed.</p>
+            <p className="mt-1 text-[11px] text-ink-faint">This account signs in with Google, Microsoft or Apple, so the email can't be changed.</p>
           )}
           {editing.auth_provider === "local" && (canGrantAdmin || editing.role !== "admin") && (
             <div className="mt-5 pt-4 border-t border-line">
