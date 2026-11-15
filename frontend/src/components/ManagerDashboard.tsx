@@ -69,7 +69,8 @@ export default function ManagerDashboard({ onReview, onOpenMyTimesheet }: Manage
 
   const filtered = timesheets.filter((t) => {
     const label = timesheetStatusLabel(t.status);
-    const matchesFilter = filter === "All" || (filter === "Overdue" ? isOverdue(t) : label === filter);
+    // "All" hides drafts (not submitted yet); overdue drafts stay reachable under the Overdue tab.
+    const matchesFilter = filter === "All" ? t.status !== "draft" : (filter === "Overdue" ? isOverdue(t) : label === filter);
     const matchesSearch = (t.user_name ?? "").toLowerCase().includes(search.toLowerCase());
     return matchesFilter && matchesSearch;
   });
