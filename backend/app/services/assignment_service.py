@@ -75,6 +75,7 @@ def create_assignment(db: Database, payload: AssignmentCreate, actor: dict | Non
         bill_rate=float(mapped["bill_rate"]),
         start_date=payload.start_date,
         end_date=payload.end_date,
+        organization_id=project.get("organization_id"),
     )
     if not assignment_repo.is_member(db, payload.project_id, payload.user_id):
         project_repo.add_member(db, payload.project_id, payload.user_id)
@@ -129,6 +130,7 @@ def my_projects(db: Database, user_id: str) -> list[MyAssignedProjectOut]:
         assigned[a["project_id"]] = assigned.get(a["project_id"], 0) + _workdays(a["start_date"], a["end_date"]) * HOURS_PER_WORKDAY
     details = assignment_repo.project_details(db, list(assigned))
     logged = assignment_repo.logged_hours_by_project(db, user_id)
+    overtime = assignment_repo.overtime_codes_for_user(db, user_id)
     out = [
         MyAssignedProjectOut(
             project_id=pid,
@@ -137,6 +139,10 @@ def my_projects(db: Database, user_id: str) -> list[MyAssignedProjectOut]:
             manager_name=details[pid]["manager_name"],
             status=details[pid]["status"],
             total_hours=logged.get(pid, 0.0),
+            standard_hours=float(details[pid].get("bill_hours") or 8),
+            overtime_enabled=pid in overtime,
+            overtime_percent=(overtime.get(pid) or {}).get("percent"),
+            overtime_rate=(overtime.get(pid) or {}).get("rate"),
             assigned_hours=hrs,
         )
         for pid, hrs in assigned.items()

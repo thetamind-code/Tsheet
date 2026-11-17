@@ -14,7 +14,8 @@ export function timesheetStatusLabel(status: string): string {
 }
 
 export function formatHours(hours: number): string {
-  return Number.isInteger(hours) ? String(hours) : hours.toFixed(1);
+  // Never round away quarter hours (8.75 stays 8.75); trim trailing zeros and float noise from sums.
+  return String(Math.round(hours * 100) / 100);
 }
 
 /** e.g. formatCurrency(212500, "INR") -> "₹2,12,500" (Indian digit

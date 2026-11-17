@@ -15,11 +15,14 @@ interface Row {
   taskId: string | null;
   /** The task's name; for an entry with no linked task this is the old free-text name. */
   task: string;
+  /** Hours logged on the project's overtime bill code (a separate row so they bill at the overtime rate). */
+  overtime: boolean;
   hours: string[]; // length 7, aligned with weekDates
 }
 
 // One row per project and task, so a project can carry several tasks in the same week.
-const rowKey = (r: { projectId: string; taskId: string | null; task: string }) => `${r.projectId}|${r.taskId ?? `n:${r.task}`}`;
+const rowKey = (r: { projectId: string; taskId: string | null; task: string; overtime?: boolean }) =>
+  `${r.projectId}|${r.taskId ?? `n:${r.task}`}|${r.overtime ? "ot" : "reg"}`;
 
 function rowsFromTimesheet(ts: TimesheetOut | null, weekDates: string[]): Row[] {
   if (!ts) return [];
@@ -27,7 +30,7 @@ function rowsFromTimesheet(ts: TimesheetOut | null, weekDates: string[]): Row[] 
   for (const e of ts.entries) {
     const dayIndex = weekDates.indexOf(e.entry_date);
     if (dayIndex === -1) continue;
-    const key = `${e.project_id}|${e.task_id ?? `n:${e.task_name ?? ""}`}`;
+    const key = `${e.project_id}|${e.task_id ?? `n:${e.task_name ?? ""}`}|${e.is_overtime ? "ot" : "reg"}`;
     let row = byKey.get(key);
     if (!row) {
       row = {
@@ -35,6 +38,7 @@ function rowsFromTimesheet(ts: TimesheetOut | null, weekDates: string[]): Row[] 
         projectName: e.project_name ?? "Unknown project",
         taskId: e.task_id ?? null,
         task: e.task_name ?? "",
+        overtime: !!e.is_overtime,
         hours: ["", "", "", "", "", "", ""],
       };
       byKey.set(key, row);
@@ -59,6 +63,14 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
   const [allTimesheets, setAllTimesheets] = useState<TimesheetOut[] | null>(null);
   const [projects, setProjects] = useState<ProjectOut[]>([]);
   const [myAssignments, setMyAssignments] = useState<AssignmentOut[]>([]);
+  // Per project: the overtime bill code available to me and the project's standard hours per day.
+  const [projectOt, setProjectOt] = useState<Record<string, { enabled: boolean; percent: number | null; standard: number }>>({});
+  useEffect(() => {
+    assignmentsApi
+      .myProjects()
+      .then((list) => setProjectOt(Object.fromEntries(list.map((p) => [p.project_id, { enabled: !!p.overtime_enabled, percent: p.overtime_percent ?? null, standard: p.standard_hours ?? 8 }]))))
+      .catch(() => {});
+  }, []);
   const [openTasks, setOpenTasks] = useState<TaskOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -145,7 +157,6 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
     const loaded = rowsFromTimesheet(current, weekDatesFrom(weekStart));
     // Rows the user added (project/task) but hasn't entered hours on aren't saved
     // by the server — keep them so a task doesn't vanish until it's really removed.
-    const rowKey = (x: Row) => `${x.projectId}|${x.taskId ?? `n:${x.task}`}`;
     const loadedKeys = new Set(loaded.map(rowKey));
     const canEdit = !current || current.status === "draft" || current.status === "rejected";
     const extra = canEdit
@@ -181,6 +192,10 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
   const rowTotals = rows.map((r) => r.hours.reduce((sum, h) => sum + (parseFloat(h) || 0), 0));
   const dayTotals = DAY_LABELS.map((_, di) => rows.reduce((sum, r) => sum + (parseFloat(r.hours[di]) || 0), 0));
   const grandTotal = rowTotals.reduce((a, b) => a + b, 0);
+  // Overtime = the hours logged on the Overtime rows, which can only be filled on designated holidays.
+  const overtimeByDay = DAY_LABELS.map((_, di) =>
+    Math.round(rows.reduce((sum, r) => sum + (r.overtime ? parseFloat(r.hours[di]) || 0 : 0), 0) * 100) / 100);
+  const overtimeTotal = overtimeByDay.reduce((a, b) => a + b, 0);
 
   function updateHour(rowIndex: number, dayIndex: number, value: string) {
     setRows((prev) =>
@@ -206,7 +221,7 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
   }
 
   function addProject(project: ProjectOut) {
-    setRows((prev) => [...prev, { projectId: project.id, projectName: project.name, taskId: null, task: "", hours: ["", "", "", "", "", "", ""] }]);
+    setRows((prev) => [...prev, { projectId: project.id, projectName: project.name, taskId: null, task: "", overtime: false, hours: ["", "", "", "", "", "", ""] }]);
     setShowAddProject(false);
   }
 
@@ -214,8 +229,19 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
   function addTaskRow(rowIndex: number) {
     setRows((prev) => {
       const src = prev[rowIndex];
-      const next = { projectId: src.projectId, projectName: src.projectName, taskId: null, task: "", hours: ["", "", "", "", "", "", ""] };
+      const next = { projectId: src.projectId, projectName: src.projectName, taskId: null, task: "", overtime: src.overtime, hours: ["", "", "", "", "", "", ""] };
       return [...prev.slice(0, rowIndex + 1), next, ...prev.slice(rowIndex + 1)];
+    });
+  }
+
+  // A row for the same project (and task) whose hours are logged on the project's overtime bill code.
+  function addOvertimeRow(rowIndex: number) {
+    setRows((prev) => {
+      const src = prev[rowIndex];
+      const next: Row = { projectId: src.projectId, projectName: src.projectName, taskId: src.taskId, task: src.task, overtime: true, hours: ["", "", "", "", "", "", ""] };
+      let at = rowIndex;
+      while (at + 1 < prev.length && prev[at + 1].projectId === src.projectId) at++; // after the project's other rows
+      return [...prev.slice(0, at + 1), next, ...prev.slice(at + 1)];
     });
   }
 
@@ -225,9 +251,9 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
   function addAssignedTask(t: TaskOut) {
     setRows((prev) => {
       // Fill an empty row of that project if there is one, else add a row beside the project's others.
-      const blank = prev.findIndex((r) => r.projectId === t.project_id && !r.taskId && !r.task && r.hours.every((h) => h === ""));
+      const blank = prev.findIndex((r) => r.projectId === t.project_id && !r.overtime && !r.taskId && !r.task && r.hours.every((h) => h === ""));
       if (blank >= 0) return prev.map((r, i) => (i === blank ? { ...r, taskId: t.id, task: t.name } : r));
-      const row = { projectId: t.project_id, projectName: t.project_name ?? projects.find((p) => p.id === t.project_id)?.name ?? "", taskId: t.id, task: t.name, hours: ["", "", "", "", "", "", ""] };
+      const row = { projectId: t.project_id, projectName: t.project_name ?? projects.find((p) => p.id === t.project_id)?.name ?? "", taskId: t.id, task: t.name, overtime: false, hours: ["", "", "", "", "", "", ""] };
       const last = prev.map((r) => r.projectId).lastIndexOf(t.project_id);
       return last >= 0 ? [...prev.slice(0, last + 1), row, ...prev.slice(last + 1)] : [...prev, row];
     });
@@ -244,7 +270,7 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
   }
 
   function buildEntries() {
-    const entries: { project_id: string; task_id?: string; task_name?: string; entry_date: string; hours: number }[] = [];
+    const entries: { project_id: string; task_id?: string; task_name?: string; entry_date: string; hours: number; is_overtime?: boolean }[] = [];
     rows.forEach((row) => {
       row.hours.forEach((h, di) => {
         const num = parseFloat(h);
@@ -254,6 +280,7 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
             ...(row.taskId ? { task_id: row.taskId } : { task_name: row.task || undefined }),
             entry_date: weekDates[di],
             hours: num,
+            ...(row.overtime ? { is_overtime: true } : {}),
           });
         }
       });
@@ -431,7 +458,10 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
               {rows.map((row, ri) => (
                 <tr key={ri} className="border-b border-line hover:bg-paper/60 transition-colors">
                   <td className="px-4 py-2.5">
-                    <p className="text-sm font-medium text-ink">{row.projectName}</p>
+                    <p className="text-sm font-medium text-ink">
+                      {row.projectName}
+                      {row.overtime && <span className="ml-2 align-middle text-[10px] font-medium text-brass border border-brass/40 rounded-sm px-1">Overtime</span>}
+                    </p>
                     <p className="text-[10px] text-ink-faint">Assigned {assignmentSummary(row.projectId) || "— none"}</p>
                     {(() => {
                       const choices = openTasks.filter((t) => t.project_id === row.projectId);
@@ -461,6 +491,7 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
                   <td className="px-3 py-2.5 text-sm text-ink">{rowAssignment(row.projectId)?.role_name ?? "—"}</td>
                   <td className="px-3 py-2.5 text-sm font-mono font-semibold text-ink">
                     {rowAssignment(row.projectId)?.bill_code ?? "—"}
+                    {row.overtime && <span className="ml-1 text-[10px] font-sans font-semibold text-brass border border-brass/40 rounded-sm px-1">OT</span>}
                   </td>
                   {row.hours.map((h, di) => {
                     const key = `${ri}-${di}`;
@@ -468,24 +499,30 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
                     const holiday = holidayMap[weekDates[di]];
                     const leave = leaveMap[weekDates[di]];
                     const leaveLocked = !!leave?.full;
+                    // Regular rows are read-only on a holiday (holiday work goes on the OT row); OT rows work on any day.
+                    const holidayLocked = !row.overtime && !!holiday;
                     const outOfRange = !allowed && !leaveLocked && h.trim() !== "" && parseFloat(h) > 0;
                     const hasError = !!errors[key] || outOfRange;
                     return (
                       <td key={di} title={leave ? `Approved ${leave.label}${leaveLocked ? " — hours can't be logged" : ""}` : holiday ? `Holiday: ${holiday}` : undefined} className={`px-1 py-2.5 text-center ${holiday ? "bg-emerald-50" : ""}`}>
                         <input
-                          value={h}
+                          value={leaveLocked ? "0" : h}
                           onChange={(e) => updateHour(ri, di, e.target.value)}
-                          disabled={!editable || leaveLocked || (!allowed && !outOfRange)}
-                          readOnly={leaveLocked}
+                          disabled={!editable || leaveLocked || holidayLocked || (!allowed && !outOfRange)}
+                          readOnly={leaveLocked || holidayLocked}
                           title={
                             leave
                               ? `Approved ${leave.label}${leaveLocked ? " — hours can't be logged" : ""}`
+                              : holiday && !row.overtime
+                              ? `Holiday: ${holiday} — log holiday work on the OT row`
                               : holiday
                               ? `Holiday: ${holiday}`
+                              : row.overtime
+                              ? "Overtime hours"
                               : allowed ? undefined : "Outside your assignment dates for this project"
                           }
                           className={`w-11 h-8 text-center text-sm font-mono tabular-nums rounded-sm border outline-none transition-colors ${
-                            leaveLocked
+                            leaveLocked || (holidayLocked && h.trim() === "")
                               ? "border-line bg-line/40 text-ink-faint cursor-not-allowed"
                               : hasError
                               ? "border-danger text-danger bg-danger-bg"
@@ -499,6 +536,23 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
                     {formatHours(rowTotals[ri])}h
                   </td>
                   <td className="px-2 py-2.5 text-center whitespace-nowrap">
+                    {editable && !row.overtime && projectOt[row.projectId]?.enabled && (() => {
+                      const hasOt = rows.some((x) => x.overtime && x.projectId === row.projectId && x.taskId === row.taskId && x.task === row.task);
+                      const off = hasOt;
+                      return (
+                        <button
+                          onClick={() => !off && addOvertimeRow(ri)}
+                          aria-disabled={off}
+                          className={`mr-1 h-6 px-2 text-[11px] font-bold rounded-md transition-colors ${
+                            off ? "bg-brass/15 text-brass/60 cursor-not-allowed" : "bg-brass text-white hover:opacity-90 shadow-sm"
+                          }`}
+                          aria-label={`Add an overtime row for ${row.projectName}`}
+                          title={hasOt ? "Overtime row already added for this task" : "Add an overtime row (any day, including weekends and holidays)"}
+                        >
+                          OT
+                        </button>
+                      );
+                    })()}
                     {editable && openTasks.some((t) => t.project_id === row.projectId) && (
                       <button
                         onClick={() => addTaskRow(ri)}
@@ -539,6 +593,22 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
                 ))}
                 <td className="px-3 py-3 text-center text-lg font-bold text-brass font-mono tabular-nums">
                   {formatHours(grandTotal)}h
+                </td>
+                <td />
+              </tr>
+              <tr className="bg-paper">
+                <td className="px-4 pb-3 text-xs font-bold text-ink-soft uppercase tracking-wide" title="Total of the hours logged on Overtime rows, per day">
+                  Overtime
+                </td>
+                <td />
+                <td />
+                {overtimeByDay.map((t, di) => (
+                  <td key={di} className={`px-1 pb-3 text-center text-sm font-mono tabular-nums ${t > 0 ? "font-bold text-brass" : "text-ink-faint"}`}>
+                    {t > 0 ? `${formatHours(t)}h` : "—"}
+                  </td>
+                ))}
+                <td className={`px-3 pb-3 text-center text-sm font-bold font-mono tabular-nums ${overtimeTotal > 0 ? "text-brass" : "text-ink-faint"}`}>
+                  {overtimeTotal > 0 ? `${formatHours(overtimeTotal)}h` : "—"}
                 </td>
                 <td />
               </tr>
@@ -630,6 +700,11 @@ export default function MyTimesheet({ initialWeekStart }: { initialWeekStart?: s
           <span className="text-sm text-ink-soft">Week total</span>
           <span className="text-3xl font-bold font-mono tabular-nums text-brass">{formatHours(grandTotal)}</span>
           <span className="text-sm text-ink-soft">of 40 hours</span>
+          {overtimeTotal > 0 && (
+            <span className="ml-3 text-sm text-ink-soft">
+              · Overtime <strong className="font-mono tabular-nums text-brass">{formatHours(overtimeTotal)}h</strong>
+            </span>
+          )}
         </div>
         <div className="flex gap-2">
           {editable && (

@@ -25,6 +25,10 @@ def _out(row: dict) -> ProjectBillCodeOut:
         bill_rate=float(row["bill_rate"]),
         role_id=row.get("role_id"),
         role_name=row.get("role_name"),
+        overtime_enabled=bool(row.get("overtime_enabled")),
+        overtime_percent=float(row["overtime_percent"]) if row.get("overtime_percent") is not None else None,
+        overtime_rate=(round(float(row["bill_rate"]) * float(row["overtime_percent"]) / 100, 2)
+                       if row.get("overtime_enabled") and row.get("overtime_percent") is not None else None),
     )
 
 
@@ -49,7 +53,10 @@ def validate(
         if project_org and row.get("organization_id") and row["organization_id"] != project_org:
             raise ConflictError(f"{what} belongs to another organization and can't be used on this project.")
 
+    in_set = {i.bill_code_id for i in items}
     for item in items:
+        if item.overtime_enabled and item.overtime_percent is None:
+            raise ConflictError("Enter the overtime percentage for every bill code that has overtime enabled.")
         if item.role_id:
             if item.role_id in seen_roles:
                 raise ConflictError("Each project role can be mapped to only one bill code on a project.")
@@ -113,11 +120,13 @@ def set_for_project(
     for item in items:
         if item.bill_code_id in current:
             project_bill_code_repo.update_rate(
-                db, project_id=project_id, bill_code_id=item.bill_code_id, bill_rate=item.bill_rate, role_id=item.role_id
+                db, project_id=project_id, bill_code_id=item.bill_code_id, bill_rate=item.bill_rate, role_id=item.role_id,
+                overtime_enabled=item.overtime_enabled, overtime_percent=item.overtime_percent if item.overtime_enabled else None,
             )
         else:
             project_bill_code_repo.add(
-                db, project_id=project_id, bill_code_id=item.bill_code_id, bill_rate=item.bill_rate, role_id=item.role_id
+                db, project_id=project_id, bill_code_id=item.bill_code_id, bill_rate=item.bill_rate, role_id=item.role_id,
+                overtime_enabled=item.overtime_enabled, overtime_percent=item.overtime_percent if item.overtime_enabled else None,
             )
     # A code / role with no organization yet joins the project's organization the first time it's used.
     project = project_repo.get_by_id(db, project_id)

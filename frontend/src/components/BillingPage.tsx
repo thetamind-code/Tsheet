@@ -363,7 +363,14 @@ function RunView({ runId, onBack, onOpenInvoice }: { runId: string; onBack: () =
               {effort.map((l) => (
                 <tr key={l.id} className="border-b border-line last:border-0 text-sm">
                   <td className="px-5 py-3 text-ink font-medium">{l.user_name}</td>
-                  <td className="px-5 py-3 text-ink-soft">{l.bill_code}</td>
+                  <td className="px-5 py-3 text-ink-soft">
+                    {l.is_overtime ? (
+                      <>
+                        {(l.bill_code ?? "").replace(/ \(OT\)$/, "")}
+                        <span className="ml-2 align-middle text-[10px] font-semibold text-brass border border-brass/40 rounded-sm px-1">Overtime</span>
+                      </>
+                    ) : l.bill_code}
+                  </td>
                   <td className="px-5 py-3 text-right font-mono tabular-nums">{l.hours}</td>
                   <td className="px-5 py-3 text-right font-mono tabular-nums">{money(l.rate ?? 0)}</td>
                   <td className={`px-5 py-3 text-right font-mono tabular-nums ${fixedModel ? "text-ink-soft" : "text-ink"}`}>{money(l.amount)}</td>
@@ -381,6 +388,14 @@ function RunView({ runId, onBack, onOpenInvoice }: { runId: string; onBack: () =
                   <td />
                   <td className={`px-5 py-3 text-right font-mono tabular-nums ${fixedModel ? "text-ink-soft" : "text-ink"}`}>{money(run.totals.effort_value)}</td>
                 </tr>
+                {(run.totals.overtime_hours ?? 0) > 0 && (
+                  <tr className="bg-paper text-sm text-ink-soft">
+                    <td className="px-5 pb-3" colSpan={2}>of which overtime</td>
+                    <td className="px-5 pb-3 text-right font-mono tabular-nums">{run.totals.overtime_hours}</td>
+                    <td />
+                    <td className="px-5 pb-3 text-right font-mono tabular-nums">{money(run.totals.overtime_amount ?? 0)}</td>
+                  </tr>
+                )}
               </tfoot>
             )}
           </table>

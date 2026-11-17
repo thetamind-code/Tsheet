@@ -39,7 +39,6 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
   const [codes, setCodes] = useState<BillCodeOut[] | null>(null);
   // Superuser only: which organization a code belongs to (org admins' codes always go to their own).
   const [orgs, setOrgs] = useState<OrganizationOut[]>([]);
-  const [newOrg, setNewOrg] = useState("");
   // Projects a code can be mapped to: an admin picks any project of their organization, a manager their own.
   const [projects, setProjects] = useState<ProjectOut[]>([]);
   const [newProject, setNewProject] = useState("");
@@ -55,13 +54,14 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
   // Add form
   const [newCode, setNewCode] = useState("");
   const [newDesc, setNewDesc] = useState("");
-  const [newActive, setNewActive] = useState(true);
   const [newType, setNewType] = useState<BillType>("billable");
   const [adding, setAdding] = useState(false);
 
   // Inline edit
   const [editId, setEditId] = useState<string | null>(null);
   const [editCode, setEditCode] = useState("");
+  // The project-derived start of the code (BC-<project code>-) is shown but can't be edited; editCode holds the rest.
+  const [editLocked, setEditLocked] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editType, setEditType] = useState<BillType>("billable");
 
@@ -75,7 +75,8 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
   useEffect(() => {
     projectsApi
       .list()
-      .then((all) => setProjects(all.filter((p) => (isAdmin || isSuperuser || p.manager_id === userId) && p.status !== "completed" && p.status !== "archived")))
+      // Admins and the superuser see every project; a manager their own (not closed ones).
+      .then((all) => setProjects(isAdmin || isSuperuser ? all : all.filter((p) => p.manager_id === userId && p.status !== "completed" && p.status !== "archived")))
       .catch(() => {});
   }, [isAdmin, isSuperuser, userId]);
   useEffect(() => {
@@ -92,15 +93,17 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
       setError("Description is required — say what this code is for.");
       return;
     }
+    if (!newProject) {
+      setError("Select the project this bill code belongs to.");
+      return;
+    }
     setAdding(true);
     setError(null);
     try {
-      await billCodesApi.create(newCode.trim(), newDesc.trim(), newActive, newType, isSuperuser ? newOrg || null : null, newProject ? { project_id: newProject, bill_rate: Number(newRate) || 0 } : null);
+      await billCodesApi.create(codePrefix + newCode.trim(), newDesc.trim(), true, newType, null, newProject ? { project_id: newProject, bill_rate: Number(newRate) || 0 } : null);
       setNewCode("");
       setNewDesc("");
-      setNewActive(true);
       setNewType("billable");
-      setNewOrg("");
       setNewProject("");
       setNewRate("");
       reload();
@@ -125,12 +128,25 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
 
   function startEdit(c: BillCodeOut) {
     setEditId(c.id);
-    setEditCode(c.code);
+    const pc = (projects.find((p) => p.id === c.project_id)?.project_code ?? "").trim();
+    const locked = pc ? [`BC-${pc}-`, `${pc}-`].find((pre) => c.code.toUpperCase().startsWith(pre.toUpperCase())) : undefined;
+    setEditLocked(locked ? c.code.slice(0, locked.length) : "");
+    setEditCode(locked ? c.code.slice(locked.length) : c.code);
     setEditDesc(c.description ?? "");
     setEditType(c.bill_type ?? "billable");
     setEditOrg(c.organization_id ?? "");
     setEditProject(c.project_id ?? "");
     setEditRate(c.bill_rate != null ? String(c.bill_rate) : "");
+  }
+
+  // The locked prefix; moving the code to another project re-bases it on that project's code.
+  function editPrefix(c: BillCodeOut) {
+    if (!editLocked) return "";
+    if (editProject && editProject !== (c.project_id ?? "")) {
+      const pc = projects.find((p) => p.id === editProject)?.project_code;
+      return `BC-${pc ? pc + "-" : ""}`;
+    }
+    return editLocked;
   }
 
   async function saveEdit(c: BillCodeOut) {
@@ -139,7 +155,7 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
     setError(null);
     try {
       // description is always sent so it can be cleared ("" → null server-side).
-      replace(await billCodesApi.update(c.id, { code: editCode.trim(), description: editDesc.trim(), bill_type: editType, ...(isSuperuser ? { organization_id: editOrg || null } : {}),
+      replace(await billCodesApi.update(c.id, { code: editPrefix(c) + editCode.trim(), description: editDesc.trim(), bill_type: editType, ...(isSuperuser ? { organization_id: editOrg || null } : {}),
         // Only touch the project mapping when it was changed (or a new rate was typed).
         ...(editProject !== (c.project_id ?? "") || (editProject && editRate !== "" && Number(editRate) !== c.bill_rate)
           ? { project_id: editProject || null, ...(editProject && editRate !== "" ? { bill_rate: Number(editRate) || 0 } : {}) }
@@ -159,15 +175,40 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
       .filter((c) => !q || c.code.toLowerCase().includes(q) || (c.project_name ?? "").toLowerCase().includes(q) || (c.description ?? "").toLowerCase().includes(q));
   }, [codes, filter, search]);
 
+  const selectedProject = projects.find((p) => p.id === newProject);
+  // Every bill code starts with BC-<project code>-; the person types the rest.
+  const codePrefix = selectedProject ? `BC-${selectedProject.project_code ? selectedProject.project_code + "-" : ""}` : "BC-";
   const input = "mt-1 w-full h-9 px-2.5 rounded-md border border-line text-sm text-ink bg-surface";
 
   return (
     <div className="space-y-4 max-w-6xl">
       <Panel title="Add a bill code" subtitle="Master data used for billing. Hours logged under a non-billable code are not chargeable. Deactivate a code instead of deleting it.">
         <div className="p-5 flex flex-wrap items-end gap-3">
-          <div className="w-44">
+          <div className="w-64">
+            <label className="text-[11px] font-medium text-ink-soft">Project *</label>
+            <select value={newProject} onChange={(e) => { setNewProject(e.target.value); setNewCode(""); }} className={input}>
+              <option value="">Select a project…</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.project_code ? `${p.project_code} · ${p.name}` : p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="w-72">
             <label className="text-[11px] font-medium text-ink-soft">Bill code *</label>
-            <input value={newCode} onChange={(e) => setNewCode(e.target.value)} placeholder="BC-001" className={`${input} font-mono`} />
+            <div className={`${input} flex items-center overflow-hidden p-0 ${newProject ? "" : "opacity-50"}`}>
+              <span className="pl-2.5 pr-1 font-mono text-sm text-ink-soft whitespace-nowrap select-none">{codePrefix}</span>
+              <input
+                value={newCode}
+                onChange={(e) => setNewCode(e.target.value.replace(/\s/g, ""))}
+                onKeyDown={(e) => e.key === "Enter" && add()}
+                disabled={!newProject}
+                placeholder={newProject ? "DEV" : "Select a project first"}
+                aria-label="Bill code suffix"
+                className="flex-1 min-w-0 h-full bg-transparent px-1 text-sm font-mono text-ink outline-none"
+              />
+            </div>
           </div>
           <div className="flex-1 min-w-[220px]">
             <label className="text-[11px] font-medium text-ink-soft">Description *</label>
@@ -178,30 +219,6 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
               placeholder="What this code is for"
               className={input}
             />
-          </div>
-          {isSuperuser && (
-            <div className="w-48">
-              <label className="text-[11px] font-medium text-ink-soft">Organization</label>
-              <select value={newOrg} onChange={(e) => setNewOrg(e.target.value)} className={input}>
-                <option value="">No organization yet</option>
-                {orgs.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          <div className="w-56">
-            <label className="text-[11px] font-medium text-ink-soft">Project</label>
-            <select value={newProject} onChange={(e) => setNewProject(e.target.value)} className={input}>
-              <option value="">Not mapped to a project</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
           </div>
           <div className="w-28">
             <label className="text-[11px] font-medium text-ink-soft">Bill rate</label>
@@ -219,13 +236,9 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
               <option value="non_billable">Non-billable</option>
             </select>
           </div>
-          <div className="flex items-center gap-2 h-9">
-            <Toggle on={newActive} onChange={setNewActive} label="New code is active" />
-            <span className="text-xs text-ink-soft">{newActive ? "Active" : "Inactive"}</span>
-          </div>
           <button
             onClick={add}
-            disabled={adding || !newCode.trim() || !newDesc.trim()}
+            disabled={adding || !newCode.trim() || !newDesc.trim() || !newProject}
             className="h-9 px-4 inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-50"
           >
             <PlusIcon size={12} />
@@ -252,7 +265,7 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
         )}
         {codes && visible.length > 0 && (
           <div className="divide-y divide-line">
-            <div className="hidden sm:grid grid-cols-[10rem_1fr_13rem_6rem_8rem_7rem_6rem] gap-3 px-5 py-2 text-[11px] font-medium text-ink-faint">
+            <div className="hidden sm:grid grid-cols-[14rem_1fr_13rem_6rem_8rem_7rem_6rem] gap-3 px-5 py-2 text-[11px] font-medium text-ink-faint">
               <span>Bill code</span>
               <span>Description</span>
               <span>Project</span>
@@ -264,10 +277,22 @@ export default function BillCodesPage({ isSuperuser = false, isAdmin = false, us
             {visible.map((c) => {
               const editing = editId === c.id;
               return (
-                <div key={c.id} className="grid sm:grid-cols-[10rem_1fr_13rem_6rem_8rem_7rem_6rem] items-center gap-3 px-5 py-3">
+                <div key={c.id} className="grid sm:grid-cols-[14rem_1fr_13rem_6rem_8rem_7rem_6rem] items-center gap-3 px-5 py-3">
                   {editing ? (
                     <>
-                      <input value={editCode} onChange={(e) => setEditCode(e.target.value)} className="h-8 px-2 rounded-md border border-line text-sm font-mono bg-surface text-ink" />
+                      <div className="flex items-center h-8 rounded-md border border-line bg-surface overflow-hidden min-w-0">
+                        {editLocked && (
+                          <span className="pl-2 pr-0.5 text-sm font-mono text-ink-soft whitespace-nowrap select-none" title="The project prefix can't be edited">
+                            {editPrefix(c)}
+                          </span>
+                        )}
+                        <input
+                          value={editCode}
+                          onChange={(e) => setEditCode(editLocked ? e.target.value.replace(/\s/g, "") : e.target.value)}
+                          aria-label="Bill code"
+                          className="flex-1 min-w-0 h-full bg-transparent px-1.5 text-sm font-mono text-ink outline-none"
+                        />
+                      </div>
                       <div className="flex flex-col gap-1.5">
                         <input
                           value={editDesc}

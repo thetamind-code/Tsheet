@@ -30,7 +30,11 @@ MAX_IMPORT_ROWS = 200
 MAX_BILL_ROWS = 2000
 MAX_IMPORT_BYTES = 2 * 1024 * 1024
 PROJECT_HEADERS = ["Project Name", "Client", "Organization", "Manager Email", "Status", "Start Date", "End Date", "Bill Hours Per Day", "Project Code"]
-BILL_HEADERS = ["Project Name", "Bill Code", "Role", "Rate", "Description", "Bill Type"]
+BILL_HEADERS = ["Project Name", "Bill Code", "Role", "Rate", "Description", "Bill Type", "Position"]  # Position = Role
+# What the template offers. Project Code is not a column: codes are always generated from the organization's code
+# (files that still have the column are accepted; its values are ignored).
+TEMPLATE_PROJECT_HEADERS = PROJECT_HEADERS[:-1]
+CSV_HEADERS = TEMPLATE_PROJECT_HEADERS + ["Bill Code", "Position", "Rate", "Description", "Bill Type"]
 STATUSES = ("active", "completed", "archived")
 _BRASS = "7F5923"
 
@@ -49,13 +53,26 @@ def _style_header(ws, widths) -> None:
     ws.freeze_panes = "A2"
 
 
+def build_template_csv() -> bytes:
+    """One row per project; add more rows with the same Project Name to give it more bill codes."""
+    import csv
+    from io import StringIO
+    buf = StringIO()
+    w = csv.writer(buf)
+    w.writerow(CSV_HEADERS)
+    w.writerow(["Website Redesign", "Acme Corp", "", "manager@company.com", "active", "2026-11-01", "2027-03-31", 8,
+                "WEB-DEV-01", "Developer", 1500, "Web developer", "billable"])
+    w.writerow(["Website Redesign", "", "", "", "", "", "", "", "WEB-QA-01", "Tester", 900, "QA engineer", "billable"])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")  # BOM so Excel reads it as UTF-8
+
+
 def build_template(db: Database, user: Optional[dict] = None) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = "Projects"
-    ws.append(PROJECT_HEADERS)
-    ws.append(["Website Redesign", "Acme Corp", "", "manager@company.com", "active", "2026-11-01", "2027-03-31", 8, ""])
-    _style_header(ws, (30, 24, 24, 30, 14, 14, 14, 20, 16))
+    ws.append(TEMPLATE_PROJECT_HEADERS)
+    ws.append(["Website Redesign", "Acme Corp", "", "manager@company.com", "active", "2026-11-01", "2027-03-31", 8])
+    _style_header(ws, (30, 24, 24, 30, 14, 14, 14, 20))
     for cell in ws[2]:
         cell.font = Font(italic=True, color="888888")
     dv = DataValidation(type="list", formula1='"active,completed,archived"', allow_blank=True)
@@ -94,6 +111,7 @@ def build_template(db: Database, user: Optional[dict] = None) -> bytes:
         ("How to use this template", True),
         ("1. 'Projects' sheet: one project per row. Only Project Name is required. The grey example rows can be overwritten or deleted.", False),
         ("2. Organization and Manager Email are optional. Organization must match an existing active organization by name; Manager Email must be an existing manager or admin. Blank manager = you.", False),
+        ("   Project Code is not needed: every project gets a code made from its organization's code (PRJ-ABC-0001, PRJ-ABC-0002...).", False),
         ("3. Status: active (default), completed or archived. Dates: yyyy-mm-dd (or dd-mm-yyyy). Bill Hours Per Day: 8 if blank.", False),
         ("4. 'Bill codes' sheet is OPTIONAL. Add one row per bill code to attach to a project: Project Name (same as on the Projects sheet), Bill Code, optional Role, and Rate.", False),
         ("   A bill code or role that doesn't exist yet is created automatically (a new role gets Employee access; bill codes are active) and attached. Description and Bill Type (billable / non_billable, default billable) are only used when the code is created.", False),
@@ -155,10 +173,61 @@ def _getter(idx):
     return get
 
 
+def parse_csv(data: bytes) -> tuple[list[dict], list[str]]:
+    """Flat .csv -> (canonical project records, notes). The first row of a project (by name) holds its details;
+    every row with a Bill Code adds a bill-code line to it, so more rows with the same name = more bill codes."""
+    import csv
+    from io import StringIO
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")  # CSVs saved by older Excel versions
+    if not text.strip():
+        raise AppError("That file is empty.", code="BAD_FILE")
+    delim = max(",;\t", key=text.splitlines()[0].count)  # Excel in some regions saves CSV with ';'
+    rows = [tuple(r) for r in csv.reader(StringIO(text), delimiter=delim)]
+    header = [_cell(h).lower() for h in rows[0]]
+    if "project name" not in header:
+        raise AppError("Missing required column: Project Name. Please use the downloadable template.", code="BAD_TEMPLATE")
+
+    def get(row, name):
+        for alt in ([name, "role"] if name == "Position" else [name]):
+            if alt.lower() in header:
+                i = header.index(alt.lower())
+                return row[i] if i < len(row) else None
+        return None
+
+    records: dict[str, dict] = {}
+    for n, row in enumerate(rows[1:], start=2):
+        if not any(_cell(c) for c in row):
+            continue
+        name = _cell(get(row, "Project Name"))
+        key = name.lower()
+        rec = records.get(key)
+        if rec is None:
+            if len(records) >= MAX_IMPORT_ROWS:
+                raise AppError(f"Too many rows — {MAX_IMPORT_ROWS} projects max per file.", code="TOO_MANY_ROWS")
+            rec = records[key] = {
+                "row": n, "name": name, "client": get(row, "Client"), "organization": get(row, "Organization"),
+                "manager_email": get(row, "Manager Email"), "status": get(row, "Status"), "start_date": get(row, "Start Date"),
+                "end_date": get(row, "End Date"), "bill_hours": get(row, "Bill Hours Per Day"), "project_code": None, "bill_codes": [],
+            }
+        if _cell(get(row, "Bill Code")):
+            rec["bill_codes"].append({
+                "row": n, "bill_code": get(row, "Bill Code"), "role": get(row, "Position"), "rate": get(row, "Rate"),
+                "description": get(row, "Description"), "bill_type": get(row, "Bill Type"),
+            })
+    if not records:
+        raise AppError("No project rows found in that file.", code="BAD_FILE")
+    return list(records.values()), []
+
+
 def parse_workbook(data: bytes) -> tuple[list[dict], list[str]]:
-    """Template .xlsx -> (canonical project records, file-level notes)."""
+    """Template .xlsx (or .csv) -> (canonical project records, file-level notes)."""
     if len(data) > MAX_IMPORT_BYTES:
         raise AppError("That file is too large (2 MB max).", code="FILE_TOO_LARGE", status_code=413)
+    if data[:2] != b"PK":  # not a zip, so not an .xlsx: read it as a .csv
+        return parse_csv(data)
     try:
         wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
     except Exception:
@@ -191,7 +260,7 @@ def parse_workbook(data: bytes) -> tuple[list[dict], list[str]]:
         for n, row in bill_rows:
             key = _cell(bget(row, "Project Name")).lower()
             bill_by_project.setdefault(key, []).append({
-                "row": n, "bill_code": bget(row, "Bill Code"), "role": bget(row, "Role"), "rate": bget(row, "Rate"),
+                "row": n, "bill_code": bget(row, "Bill Code"), "role": bget(row, "Role") or bget(row, "Position"), "rate": bget(row, "Rate"),
                 "description": bget(row, "Description"), "bill_type": bget(row, "Bill Type"),
             })
 
@@ -260,12 +329,7 @@ def import_records(
                     continue
                 raise ValueError("A project with this name already exists.")
 
-            code = _cell(rec.get("project_code"))
-            if code:
-                if len(code) > 40:
-                    raise ValueError("Project Code is too long (40 characters max).")
-                if code.lower() in used_codes:
-                    raise ValueError(f"Project Code '{code}' is already used.")
+            code = ""  # project codes are always generated from the organization's code
 
             status = (_cell(rec.get("status")) or "active").lower()
             if status not in STATUSES:

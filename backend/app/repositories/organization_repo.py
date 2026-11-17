@@ -22,12 +22,16 @@ def get_by_name_ci(db: Database, name: str) -> Optional[dict]:
     return db.fetch_one("SELECT * FROM organizations WHERE LOWER(name) = LOWER(?)", (name,))
 
 
-def create_organization(db: Database, *, name: str, description: Optional[str], is_active: bool) -> dict:
+def get_by_code_ci(db: Database, code: str) -> Optional[dict]:
+    return db.fetch_one("SELECT * FROM organizations WHERE LOWER(code) = LOWER(?)", (code,))
+
+
+def create_organization(db: Database, *, name: str, description: Optional[str], is_active: bool, code: Optional[str] = None) -> dict:
     organization_id = new_uuid()
     now = utcnow_iso()
     db.execute_write(
-        "INSERT INTO organizations (id, name, description, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (organization_id, name, description, is_active, now, now),
+        "INSERT INTO organizations (id, name, code, description, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (organization_id, name, code, description, is_active, now, now),
     )
     return get_organization(db, organization_id)
 

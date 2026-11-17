@@ -213,10 +213,8 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
   }
 
   async function handleSetManager(user: User) {
-    // "" (the "No manager" option) means unassign — send that through as
-    // an explicit null, same reasoning as ProjectAssignmentPage's "No
-    // manager" option.
     const managerId = managerPicks[user.id] ?? user.manager_id ?? "";
+    if (!managerId) return; // a manager must be chosen; "No manager" is no longer offered
     setBusyId(user.id);
     setError(null);
     try {
@@ -380,7 +378,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
                             onChange={(e) => setManagerPicks((prev) => ({ ...prev, [u.id]: e.target.value }))}
                             className="h-8 w-40 rounded-md border border-line bg-surface px-2 text-xs text-ink disabled:opacity-50"
                           >
-                            <option value="">No manager</option>
+                            <option value="" disabled>Select manager…</option>
                             {/* A manager can report to another manager, never to themselves. */}
                             {reportTargets
                               .filter((m) => m.id !== u.id)
@@ -393,7 +391,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
                           </select>
                           <button
                             onClick={() => handleSetManager(u)}
-                            disabled={busyId === u.id || managerUnchanged}
+                            disabled={busyId === u.id || managerUnchanged || !managerPicked}
                             className="px-3 h-8 rounded-md text-xs font-medium border border-primary text-primary hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-40 disabled:pointer-events-none"
                           >
                             Set
@@ -471,7 +469,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
                           </button>
                         ))}
                       {u.role === "admin" && !canGrantAdmin && (
-                        <span className="text-[11px] text-ink-faint">Contact support@thetamindlabs.com for assistance.</span>
+                        <span className="text-[11px] text-ink-faint">Contact Product Administrator can update the Organization Administrator details</span>
                       )}
                       {(canGrantAdmin || u.role !== "admin") && (
                         <button

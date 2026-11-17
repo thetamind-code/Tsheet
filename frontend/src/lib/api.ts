@@ -51,6 +51,8 @@ export interface EntryOut {
   task_name?: string | null;
   entry_date: string;
   hours: number;
+  /** Logged on the project's overtime bill code. */
+  is_overtime?: boolean;
 }
 
 export interface EntryIn {
@@ -60,6 +62,7 @@ export interface EntryIn {
   task_name?: string | null;
   entry_date: string;
   hours: number;
+  is_overtime?: boolean;
 }
 
 export interface TimesheetOut {
@@ -637,7 +640,7 @@ export interface ProjectImportOut {
 }
 
 export const projectsApi = {
-  importTemplate: () => downloadBlob("/projects/import-template"),
+  importTemplate: (format: "xlsx" | "csv" = "xlsx") => downloadBlob(`/projects/import-template?format=${format}`),
   importXlsx: (file: File) => {
     const form = new FormData();
     form.append("file", file);
@@ -647,7 +650,9 @@ export const projectsApi = {
     request<ProjectOut[]>("/projects", { query: params }),
   get: (projectId: string) => request<ProjectOut>(`/projects/${projectId}`),
   /** The code a new project gets by default. */
-  nextCode: () => request<{ project_code: string }>("/projects/next-code").then((r) => r.project_code),
+  // The code the next project of that organization gets (PRJ-<org code>-0001); codes are always generated.
+  nextCode: (organizationId?: string | null) =>
+    request<{ project_code: string }>("/projects/next-code", { query: { organization_id: organizationId || undefined } }).then((r) => r.project_code),
   create: (payload: {
     name: string;
     project_code?: string; // blank = auto-generated
@@ -996,9 +1001,11 @@ export interface RoleImportOut {
 export const rolesApi = {
   list: () => request<RoleOut[]>("/roles"),
   // organization_id is superuser-only; an org admin's roles always go to their own organization.
-  create: (name: string, base_role: "employee" | "manager" | "admin", description?: string, organization_id?: string | null, position_code?: string) =>
-    request<RoleOut>("/roles", { method: "POST", body: { name, base_role, description, organization_id: organization_id || undefined, position_code: position_code || undefined } }),
-  nextCode: () => request<{ position_code: string }>("/roles/next-code"),
+  create: (name: string, base_role: "employee" | "manager" | "admin", description?: string, organization_id?: string | null) =>
+    request<RoleOut>("/roles", { method: "POST", body: { name, base_role, description, organization_id: organization_id || undefined } }),
+  /** POS-<Org Code>-0001 style: generated, never typed. */
+  nextCode: (organizationId?: string | null) =>
+    request<{ position_code: string }>("/roles/next-code", { query: { organization_id: organizationId || undefined } }),
   setOrganization: (roleId: string, organizationId: string | null) =>
     request<RoleOut>(`/roles/${roleId}/organization`, { method: "PATCH", body: { organization_id: organizationId } }),
   remove: (roleId: string) => request<void>(`/roles/${roleId}`, { method: "DELETE" }),
@@ -1046,6 +1053,10 @@ export interface ProjectBillCodeOut {
   bill_rate: number;
   role_id: string | null;
   role_name: string | null;
+  /** Another bill code of this project that overtime worked under this one is logged and billed on. */
+  overtime_enabled?: boolean;
+  overtime_percent?: number | null;
+  overtime_rate?: number | null;
 }
 
 export const billCodesApi = {
@@ -1089,6 +1100,12 @@ export interface MyAssignedProject {
   manager_name: string | null;
   status: string;
   total_hours: number;
+  /** The project's standard (billable) hours per working day; hours above it are overtime. */
+  standard_hours?: number;
+  /** The bill code overtime hours are logged on (null = none for this user on this project). */
+  overtime_enabled?: boolean;
+  overtime_percent?: number | null;
+  overtime_rate?: number | null;
   assigned_hours: number;
 }
 
@@ -1202,6 +1219,7 @@ export interface BillingLine {
   cost: number | null;
   markup_pct: number | null;
   amount: number;
+  is_overtime?: boolean;
 }
 export interface FixedFinancials {
   contract_value: number;
@@ -1217,7 +1235,7 @@ export interface FixedFinancials {
 export interface BillingRunDetail extends BillingRunSummary {
   notes: string | null;
   lines: BillingLine[];
-  totals: { effort_value: number; effort_billed: number; fixed: number; expenses: number; adjustments: number; total: number };
+  totals: { effort_value: number; effort_billed: number; fixed: number; expenses: number; adjustments: number; total: number; overtime_hours?: number; overtime_amount?: number };
   warnings: { pending_hours: number; unrated_hours: number; non_billable_hours: number };
   fixed_price: number | null;
   fixed_billed_elsewhere: number;
@@ -1375,6 +1393,8 @@ export const hierarchyApi = {
 export interface OrganizationOut {
   id: string;
   name: string;
+  /** Prefix of the organization's project codes (ABC -> PRJ-ABC-0001). */
+  code?: string | null;
   description: string | null;
   is_active: boolean;
   project_count: number;
@@ -1385,9 +1405,9 @@ export interface OrganizationOut {
 export const organizationsApi = {
   // mine = only the organization the signed-in Admin is tied to.
   list: (mine = false) => request<OrganizationOut[]>("/organizations", { query: { mine: mine || undefined } }),
-  create: (name: string, description?: string, is_active = true) =>
-    request<OrganizationOut>("/organizations", { method: "POST", body: { name, description, is_active } }),
-  update: (id: string, fields: { name?: string; description?: string; is_active?: boolean }) =>
+  create: (name: string, description?: string, is_active = true, code?: string) =>
+    request<OrganizationOut>("/organizations", { method: "POST", body: { name, description, is_active, code: code || undefined } }),
+  update: (id: string, fields: { name?: string; code?: string; description?: string; is_active?: boolean }) =>
     request<OrganizationOut>(`/organizations/${id}`, { method: "PATCH", body: fields }),
 };
 
@@ -1401,9 +1421,9 @@ export interface OrgOverview {
 
 export interface OrgUtilization {
   hours_per_week: number;
-  weekly: { week_start_date: string; logged_hours: number; billable_hours: number; capacity_hours: number }[];
-  by_person: { name: string; logged: number; billable: number; capacity: number }[];
-  by_manager: { name: string; logged: number; billable: number; capacity: number; people: number }[];
+  weekly: { week_start_date: string; logged_hours: number; billable_hours: number; overtime_hours?: number; capacity_hours: number }[];
+  by_person: { name: string; logged: number; billable: number; overtime?: number; capacity: number }[];
+  by_manager: { name: string; logged: number; billable: number; overtime?: number; capacity: number; people: number }[];
 }
 
 export const orgReportsApi = {
@@ -1781,16 +1801,16 @@ export const leavesApi = {
 
 
 // ------------------------------------------------------- Project utilization ---
-export interface UtilPerson { user_id: string; name: string; capacity: number; leave: number; logged: number; approved: number; utilization: number }
-export interface UtilWeek { week_start_date: string; capacity: number; leave: number; logged: number; utilization: number }
+export interface UtilPerson { user_id: string; name: string; capacity: number; leave: number; logged: number; approved: number; overtime?: number; utilization: number }
+export interface UtilWeek { week_start_date: string; capacity: number; leave: number; logged: number; overtime?: number; utilization: number }
 export interface UtilProject {
   project_id: string; name: string; status: string;
-  capacity_hours: number; leave_hours: number; logged_hours: number; approved_hours: number; billable_hours: number;
+  capacity_hours: number; leave_hours: number; logged_hours: number; approved_hours: number; billable_hours: number; overtime_hours?: number;
   utilization: number; people: UtilPerson[]; weekly: UtilWeek[];
 }
 export interface ProjectUtilization {
   from: string; to: string; hours_per_day: number;
-  totals: { capacity_hours: number; leave_hours: number; logged_hours: number; approved_hours: number; billable_hours: number; utilization: number };
+  totals: { capacity_hours: number; leave_hours: number; logged_hours: number; approved_hours: number; billable_hours: number; overtime_hours?: number; utilization: number };
   projects: UtilProject[];
   choices: { id: string; name: string }[];
 }
@@ -1810,8 +1830,9 @@ export interface HolidayImportRow { row: number; date: string | null; name: stri
 export interface HolidayImportPreview { rows: HolidayImportRow[]; new: number; update: number; problems: number }
 // Holidays shown on the calendars: the signed-in person's own organization.
 export const holidaysApi = {
-  list: (from: string, to: string) =>
-    request<{ country: string | null; holidays: HolidayOut[] }>("/holidays", { query: { from, to } }),
+  // `currency` is the organization's default currency from Org Settings (null until one is set).
+  list: (from: string, to: string, organizationId?: string | null) =>
+    request<{ country: string | null; currency: string | null; holidays: HolidayOut[] }>("/holidays", { query: { from, to, ...(organizationId ? { organization_id: organizationId } : {}) } }),
 };
 // Org Settings (superuser): per organization.
 /** Live USD exchange rate for one currency (1 USD = per_usd <currency>). */

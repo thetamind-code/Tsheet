@@ -5,7 +5,7 @@
 // click-to-collapse on any branch. It re-reads the data when you return to the
 // tab, every 30 seconds, and from the Refresh button, so changes made on other
 // pages (who reports to whom, assignments, project managers) show up without a
-// page reload — without resetting your zoom or collapsed branches.
+// page reload — without resetting your zoom or collapsed branches
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Panel } from "../lib/ui";
 import {
@@ -425,9 +425,6 @@ export default function HierarchyPage({ scoped = false }: { scoped?: boolean }) 
             </button>
             <button onClick={fit} className={ctlBtn + " ml-1"} title="Fit the whole tree in view">
               Fit
-            </button>
-            <button onClick={() => changeZoom(1)} className={ctlBtn} title="Actual size">
-              100%
             </button>
           </div>
           </div>

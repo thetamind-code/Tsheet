@@ -101,12 +101,10 @@ def create_role(
         name = _validate_name(db, name)
     except ValueError as e:
         raise ConflictError(str(e)) if "exists" in str(e) or "built-in" in str(e) else AppError(str(e), code="VALIDATION_ERROR")
-    code = (position_code or "").strip()
-    if code and role_repo.get_by_position_code(db, code):
-        raise ConflictError(f"Position code '{code}' is already used.")
+    # Position codes are always generated (POS-<organization code>-0001); a typed code is ignored.
     row = role_repo.create_role(
         db, name=name, description=(description or "").strip() or None, base_role=base_role, organization_id=organization_id,
-        created_by=actor["id"] if actor else None, position_code=code or None,
+        created_by=actor["id"] if actor else None,
     )
     return _to_out(row)
 

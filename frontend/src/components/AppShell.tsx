@@ -94,7 +94,7 @@ const managerNav = [
   { id: "leave-calendar", label: "Leave Calendar", icon: CalendarIcon },
   { id: "approvals", label: "Approvals", icon: CheckCircleIcon },
   { id: "approval-delegation", label: "Approval Delegation", icon: ShieldIcon },
-  { id: "projects", label: "Projects", icon: FolderIcon },
+  { id: "projects", label: "Project Setup", icon: FolderIcon },
   { id: "tasks", label: "Tasks", icon: CheckCircleIcon },
   { id: "team-assignments", label: "Project Assignment", icon: UsersIcon },
   { id: "hierarchy", label: "User Hierarchy", icon: UsersIcon },
@@ -103,7 +103,7 @@ const managerNav = [
   { id: "billing", label: "Billing", icon: TagIcon },
   { id: "invoices", label: "Invoices", icon: TagIcon },
   { id: "reports", label: "Reports", icon: ChartIcon },
-  { id: "project-roles", label: "Create Position", icon: UsersIcon },
+  { id: "project-roles", label: "Project Position", icon: UsersIcon },
   { id: "bill-codes", label: "Project Bill Codes", icon: ClockIcon },
 ];
 
@@ -125,7 +125,7 @@ const SU = {
   organizations: { id: "organizations", label: "Organizations", icon: UsersIcon },
   userRole: { id: "assign-role", label: "User & Access Setup", icon: UsersIcon },
   projectSetup: { id: "projects", label: "Project Setup", icon: FolderIcon },
-  projectRoles: { id: "project-roles", label: "Create Position", icon: UsersIcon },
+  projectRoles: { id: "project-roles", label: "Project Position", icon: UsersIcon },
   billCodes: { id: "bill-codes", label: "Project Bill Codes", icon: ClockIcon },
   notifications: { id: "notification-settings", label: "Notifications", icon: BellIcon },
   billing: { id: "billing", label: "Billing", icon: TagIcon },
@@ -154,7 +154,7 @@ function buildGroups(superuser: boolean): NavGroup[] {
     { heading: "People", items: superuser
         ? [SU.userRole, SU.hierarchy, SU.approvals]
         : [SU.userRole, SU.hierarchy, ADMIN_LICENSE, SU.approvals] },
-    { heading: "Projects & work", items: [SU.projectSetup, SU.assignment, SU.tasks, SU.billCodes, SU.projectRoles] },
+    { heading: "Project & Work", items: [SU.projectSetup, SU.billCodes, SU.projectRoles, SU.assignment, SU.tasks] },
     { heading: "Financials", items: [SU.billing, SU.invoices, SU.budget, superuser ? SU.license : ADMIN_BUY] },
     { heading: "Insights", items: [SU.insights, SU.utilization, SU.leaveCalendar, SU.documents] },
     { heading: "Org setup", items: [SU.holidays, SU.connectors, SU.notifications, ...(superuser ? [] : [SU.organizations])] },
@@ -170,7 +170,7 @@ const adminGroups: NavGroup[] = buildGroups(false);
 const managerGroups: NavGroup[] = [
   { heading: "My time", items: managerNav.slice(0, 3) },
   { heading: "Team", items: [managerNav[3], managerNav[4], managerNav[8]] },
-  { heading: "Work", items: [managerNav[5], managerNav[6], managerNav[7], managerNav[14], managerNav[15]] },
+  { heading: "Project & Work", items: [managerNav[5], managerNav[15], managerNav[14], managerNav[7], managerNav[6]] },
   { heading: "Money & reports", items: [managerNav[9], managerNav[10], managerNav[11], managerNav[12], managerNav[13]] },
 ];
 
@@ -187,7 +187,7 @@ const superuserTitle: Partial<Record<Page, string>> = {
   "activation-codes": "Product and User Activation",
   "assign-role": "User & Access Setup",
   projects: "Project Setup",
-  "project-roles": "Create Position",
+  "project-roles": "Project Position",
   "bill-codes": "Project Bill Codes",
 };
 
@@ -205,7 +205,7 @@ const pageTitle: Record<Page, string> = {
   "notification-settings": "Notification Settings",
   "assign-role": "Assign Role",
   "project-assignment": "Project Assignment",
-  "project-roles": "Create Position",
+  "project-roles": "Project Position",
   "leave-calendar": "Leave Calendar",
   "my-assignments": "Project Assignment",
   "team-assignments": "Project Assignment",

@@ -83,6 +83,7 @@ DATASETS: dict[str, Dataset] = {
             "approved_hours": Measure("Approved hours", "SUM(CASE WHEN t.status = 'approved' THEN e.hours ELSE 0 END)", "h"),
             "submitted_hours": Measure("Submitted hours", "SUM(CASE WHEN t.status = 'submitted' THEN e.hours ELSE 0 END)", "h"),
             "draft_hours": Measure("Draft hours", "SUM(CASE WHEN t.status = 'draft' THEN e.hours ELSE 0 END)", "h"),
+            "overtime_hours": Measure("Overtime hours", "SUM(CASE WHEN e.is_overtime = 1 THEN e.hours ELSE 0 END)", "h"),
             "billable_hours": Measure("Billable hours", "SUM(CASE WHEN EXISTS (SELECT 1 FROM project_assignments a3 JOIN bill_codes bc ON bc.id = a3.bill_code_id WHERE a3.project_id = e.project_id AND a3.user_id = t.user_id AND a3.start_date <= e.entry_date AND a3.end_date >= e.entry_date AND bc.bill_type = 'billable') THEN e.hours ELSE 0 END)", "h"),
             "non_billable_hours": Measure("Non-billable hours", "SUM(CASE WHEN EXISTS (SELECT 1 FROM project_assignments a3 JOIN bill_codes bc ON bc.id = a3.bill_code_id WHERE a3.project_id = e.project_id AND a3.user_id = t.user_id AND a3.start_date <= e.entry_date AND a3.end_date >= e.entry_date AND bc.bill_type = 'billable') THEN 0 ELSE e.hours END)", "h"),
             "billable_value": Measure(

@@ -30,6 +30,14 @@ from app.services import billing_service
 INCLUDED = "inc_"  # item kind prefix: part of the fixed-price breakup, not billed on top
 
 
+def _item_description(i: dict) -> str:
+    """Effort lines read as the bill code only. Invoices made earlier stored "<employee> - <bill code>": drop the name."""
+    d = i["description"] or ""
+    if str(i["kind"]).endswith("effort") and " - " in d:
+        return d.split(" - ", 1)[1]
+    return d
+
+
 def _f(v) -> float:
     return float(v or 0)
 
@@ -70,7 +78,7 @@ def _detail(db: Database, row: dict) -> InvoiceDetail:
         tax_pct=_f(row["tax_pct"]), subtotal=_r2(_f(row["subtotal"])), tax_amount=_r2(_f(row["tax_amount"])),
         notes=row["notes"],
         items=[
-            InvoiceItemOut(id=i["id"], kind=i["kind"], description=i["description"], quantity=_f(i["quantity"]),
+            InvoiceItemOut(id=i["id"], kind=i["kind"], description=_item_description(i), quantity=_f(i["quantity"]),
                            unit=i["unit"], unit_price=_f(i["unit_price"]), amount=_f(i["amount"]))
             for i in invoice_repo.items(db, row["id"])
         ],
@@ -99,7 +107,7 @@ def create_invoice(db: Database, user: dict, payload: InvoiceCreate) -> InvoiceD
 
     def line_item(l, prefix: str = "") -> Optional[dict]:
         if l.kind == "effort":
-            return dict(kind=prefix + "effort", description=f"{l.user_name} - {l.bill_code}", quantity=l.hours or 0, unit="hrs",
+            return dict(kind=prefix + "effort", description=str(l.bill_code or ""), quantity=l.hours or 0, unit="hrs",
                         unit_price=l.rate or 0, amount=l.amount)
         if l.kind == "expense":
             markup = f" (cost {l.cost:,.2f} + {l.markup_pct:g}% markup)" if l.markup_pct else ""

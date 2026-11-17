@@ -51,6 +51,7 @@ MEASURES = {
     "billable_utilization": ("Billable utilization", "%"),
     "logged_hours": ("Logged hours", "h"),
     "billable_hours": ("Billable hours", "h"),
+    "overtime_hours": ("Overtime hours", "h"),
     "capacity_hours": ("Capacity hours", "h"),
 }
 
@@ -111,7 +112,7 @@ def run(db: Database, spec: dict, *, organization_id: Optional[str], today: Opti
         return hits[0][1], any(bt == "billable" for _s, _r, bt in hits)
 
     entry_sql = (
-        "SELECT t.user_id AS user_id, t.week_start_date AS week_start_date, e.project_id AS project_id, e.entry_date AS entry_date, e.hours AS hours "
+        "SELECT t.user_id AS user_id, t.week_start_date AS week_start_date, e.project_id AS project_id, e.entry_date AS entry_date, e.hours AS hours, e.is_overtime AS is_overtime "
         "FROM timesheet_entries e JOIN timesheets t ON t.id = e.timesheet_id "
     )
     entry_params: list = [first.isoformat(), last.isoformat()]
@@ -122,17 +123,18 @@ def run(db: Database, spec: dict, *, organization_id: Optional[str], today: Opti
         entry_params.append(organization_id)
     entries = db.fetch_all(entry_sql + where, entry_params)
 
-    # bucket -> [logged, billable, capacity]
+    # bucket -> [logged, billable, capacity, overtime]
     buckets: dict[str, list] = {}
 
     def month_of(w: date) -> str:
         return w.strftime("%Y-%m")
 
-    def put(label: str, logged=0.0, billable=0.0, capacity=0.0):
-        b = buckets.setdefault(label, [0.0, 0.0, 0.0])
+    def put(label: str, logged=0.0, billable=0.0, capacity=0.0, overtime=0.0):
+        b = buckets.setdefault(label, [0.0, 0.0, 0.0, 0.0])
         b[0] += logged
         b[1] += billable
         b[2] += capacity
+        b[3] += overtime
 
     person_week_cap = {pid: sum(HOURS_PER_WEEK for w in weeks if w >= sw) for pid, sw in start_week.items()}
     role_hours: dict[str, dict[str, list]] = {}  # person -> role -> [logged, billable]
@@ -144,20 +146,22 @@ def run(db: Database, spec: dict, *, organization_id: Optional[str], today: Opti
         hours = float(r["hours"] or 0)
         role, billable = role_and_billable(uid, r["project_id"], _d(r["entry_date"]))
         bh = hours if billable else 0.0
+        oh = hours if r.get("is_overtime") else 0.0
         w = _d(r["week_start_date"])
         if group == "employee":
-            put(by_id[uid]["name"], hours, bh)
+            put(by_id[uid]["name"], hours, bh, overtime=oh)
         elif group == "manager":
-            put(by_id[uid]["manager"], hours, bh)
+            put(by_id[uid]["manager"], hours, bh, overtime=oh)
         elif group == "week":
-            put(w.isoformat(), hours, bh)
+            put(w.isoformat(), hours, bh, overtime=oh)
         elif group == "month":
-            put(month_of(w), hours, bh)
+            put(month_of(w), hours, bh, overtime=oh)
         else:
             key = proj_name.get(r["project_id"], "Unknown") if group == "project" else role
-            rh = role_hours.setdefault(uid, {}).setdefault(key, [0.0, 0.0])
+            rh = role_hours.setdefault(uid, {}).setdefault(key, [0.0, 0.0, 0.0])
             rh[0] += hours
             rh[1] += bh
+            rh[2] += oh
 
     if group == "employee":
         for pid, p in by_id.items():
@@ -175,8 +179,8 @@ def run(db: Database, spec: dict, *, organization_id: Optional[str], today: Opti
             hours = role_hours.get(pid, {})
             total = sum(v[0] for v in hours.values())
             if total > 0:
-                for role, (lg, bl) in hours.items():
-                    put(role, lg, bl, cap * lg / total)
+                for role, (lg, bl, ot) in hours.items():
+                    put(role, lg, bl, cap * lg / total, ot)
             else:
                 roles = sorted((active_projects if group == "project" else active_roles).get(pid, set())) or [NO_ROLE]
                 for role in roles:
@@ -189,11 +193,12 @@ def run(db: Database, spec: dict, *, organization_id: Optional[str], today: Opti
         "logged_hours": lambda b: round(b[0], 1),
         "billable_hours": lambda b: round(b[1], 1),
         "capacity_hours": lambda b: round(b[2], 1),
+        "overtime_hours": lambda b: round(b[3], 1),
     }
     measures = spec["measures"]
     items = [(label, b) for label, b in buckets.items() if b[2] > 0 or b[0] > 0]
     if metric:
-        total = [sum(b[i] for _l, b in items) for i in range(3)]
+        total = [sum(b[i] for _l, b in items) for i in range(4)]
         items = [("Total", total)]
     first_measure = values[measures[0]]
     time_dim = group in ("week", "month") and not metric

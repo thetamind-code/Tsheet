@@ -31,14 +31,14 @@ const SECTIONS: Section[] = [
     ],
   },
   {
-    title: "Work",
-    subtitle: "Projects, tasks and who is on them.",
+    title: "Project & Work",
+    subtitle: "Projects, bill codes, positions, assignments and tasks.",
     cards: [
-      { id: "projects", label: "Projects", description: "View the projects you lead and their status.", icon: FolderIcon },
-      { id: "tasks", label: "Tasks", description: "Break projects into tasks with owners and due dates, on a list, timeline or board.", icon: CheckCircleIcon },
-      { id: "team-assignments", label: "Project Assignment", description: "Assign your team to projects by role and dates.", icon: UsersIcon },
-      { id: "project-roles", label: "Create Position", description: "Define positions (project roles) and the access level each one carries, one by one or by bulk import.", icon: UsersIcon },
+      { id: "projects", label: "Project Setup", description: "View the projects you lead and their status.", icon: FolderIcon },
       { id: "bill-codes", label: "Project Bill Codes", description: "Create the bill codes for your projects. Only you can see the codes you create.", icon: ClockIcon },
+      { id: "project-roles", label: "Project Position", description: "Define positions (project roles) and the access level each one carries, one by one or by bulk import.", icon: UsersIcon },
+      { id: "team-assignments", label: "Project Assignment", description: "Assign your team to projects by role and dates.", icon: UsersIcon },
+      { id: "tasks", label: "Tasks", description: "Break projects into tasks with owners and due dates, on a list, timeline or board.", icon: CheckCircleIcon },
     ],
   },
   {
@@ -117,6 +117,8 @@ export default function ManagerConsolePage({ userName, onNavigate }: { userName?
                   </span>
                 </button>
               ))}
+              {/* odd card count leaves one cell empty: fill it white like the cards, not the divider grey */}
+              {cards.length % 2 === 1 && <div aria-hidden className="hidden sm:block bg-surface" />}
             </div>
           </Panel>
         );

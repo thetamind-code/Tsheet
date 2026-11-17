@@ -88,7 +88,7 @@ def entries_between(db: Database, first_week: date, last_week: date, organizatio
     return db.fetch_all(
         """
         SELECT t.user_id AS user_id, t.week_start_date AS week_start_date, e.project_id AS project_id,
-               e.entry_date AS entry_date, e.hours AS hours
+               e.entry_date AS entry_date, e.hours AS hours, e.is_overtime AS is_overtime
         FROM timesheet_entries e
         JOIN timesheets t ON t.id = e.timesheet_id
         WHERE t.week_start_date >= ? AND t.week_start_date <= ? AND e.hours > 0""" + _ORG_ENTRY + """

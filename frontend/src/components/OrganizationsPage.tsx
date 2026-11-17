@@ -25,7 +25,7 @@ function Toggle({ on, disabled, onChange, label }: { on: boolean; disabled?: boo
   );
 }
 
-const COLS = "sm:grid-cols-[14rem_1fr_5rem_7rem_6rem]";
+const COLS = "sm:grid-cols-[14rem_6rem_1fr_5rem_7rem_6rem]";
 
 export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?: boolean }) {
   const [orgs, setOrgs] = useState<OrganizationOut[] | null>(null);
@@ -36,6 +36,7 @@ export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?
 
   // Add form
   const [newName, setNewName] = useState("");
+  const [newCode, setNewCode] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newActive, setNewActive] = useState(true);
   const [adding, setAdding] = useState(false);
@@ -43,6 +44,7 @@ export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?
   // Inline edit
   const [editId, setEditId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
+  const [editCode, setEditCode] = useState("");
   const [editDesc, setEditDesc] = useState("");
 
   function reload() {
@@ -62,8 +64,9 @@ export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?
     setAdding(true);
     setError(null);
     try {
-      await organizationsApi.create(newName.trim(), newDesc.trim() || undefined, newActive);
+      await organizationsApi.create(newName.trim(), newDesc.trim() || undefined, newActive, newCode.trim() || undefined);
       setNewName("");
+      setNewCode("");
       setNewDesc("");
       setNewActive(true);
       reload();
@@ -89,6 +92,7 @@ export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?
   function startEdit(o: OrganizationOut) {
     setEditId(o.id);
     setEditName(o.name);
+    setEditCode(o.code ?? "");
     setEditDesc(o.description ?? "");
   }
 
@@ -99,7 +103,7 @@ export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?
     try {
       // description is always sent so it can be cleared ("" → null server-side).
       // Only the superuser can rename an organization (its name is on licenses and payments).
-      replace(await organizationsApi.update(o.id, isSuperuser ? { name: editName.trim(), description: editDesc.trim() } : { description: editDesc.trim() }));
+      replace(await organizationsApi.update(o.id, isSuperuser ? { name: editName.trim(), ...(editCode.trim() && editCode.trim().toUpperCase() !== (o.code ?? "") ? { code: editCode.trim() } : {}), description: editDesc.trim() } : { description: editDesc.trim() }));
       setEditId(null);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't save that organization.");
@@ -125,6 +129,15 @@ export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?
           <div className="w-60">
             <label className="text-[11px] font-medium text-ink-soft">Organization name *</label>
             <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Acme Corp" className={input} />
+          </div>
+          <div className="w-32">
+            <label className="text-[11px] font-medium text-ink-soft" title="Prefix of this organization's project codes, e.g. ABC gives PRJ-ABC-0001">Code</label>
+            <input
+              value={newCode}
+              onChange={(e) => setNewCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12))}
+              placeholder="Auto"
+              className={`${input} font-mono`}
+            />
           </div>
           <div className="flex-1 min-w-[220px]">
             <label className="text-[11px] font-medium text-ink-soft">Description</label>
@@ -180,6 +193,7 @@ export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?
           <div className="divide-y divide-line">
             <div className={`hidden sm:grid ${COLS} gap-3 px-5 py-2 text-[11px] font-medium text-ink-faint`}>
               <span>Organization</span>
+              <span title="Prefix of its project codes">Code</span>
               <span>Description</span>
               <span>Projects</span>
               <span>Status</span>
@@ -196,6 +210,16 @@ export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?
                       ) : (
                         <span className="text-sm font-semibold text-ink" title="Only the superuser can rename an organization">{o.name}</span>
                       )}
+                      {isSuperuser ? (
+                        <input
+                          value={editCode}
+                          onChange={(e) => setEditCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12))}
+                          aria-label="Organization code"
+                          className="h-8 px-2 rounded-md border border-line text-sm font-mono bg-surface text-ink"
+                        />
+                      ) : (
+                        <span className="text-sm font-mono text-ink-soft" title="Only the superuser can change the code">{o.code ?? "—"}</span>
+                      )}
                       <input
                         value={editDesc}
                         onChange={(e) => setEditDesc(e.target.value)}
@@ -207,6 +231,7 @@ export default function OrganizationsPage({ isSuperuser = true }: { isSuperuser?
                   ) : (
                     <>
                       <span className={`text-sm font-semibold ${o.is_active ? "text-ink" : "text-ink-faint"}`}>{o.name}</span>
+                      <span className="text-sm font-mono text-ink-soft">{o.code ?? "—"}</span>
                       <span className={`text-sm ${o.is_active ? "text-ink-soft" : "text-ink-faint"}`}>{o.description || "—"}</span>
                     </>
                   )}

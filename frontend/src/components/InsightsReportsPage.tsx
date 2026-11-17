@@ -273,6 +273,19 @@ function ReportsTab() {
           />
         </ChartCard>
         <ChartCard
+          title="Overtime hours per week"
+          subtitle="Hours logged on overtime rows, all employees"
+          columns={["Week of", "Overtime hours"]}
+          rows={d.utilWeekly.map((w) => [w.week_start_date, w.overtime_hours ?? 0])}
+          empty={d.utilWeekly.every((w) => (w.overtime_hours ?? 0) === 0)}
+        >
+          <LineChart
+            labels={d.utilWeekly.map((w) => formatShortDate(w.week_start_date))}
+            unit="h"
+            series={[{ name: "Overtime", color: SERIES[1], values: d.utilWeekly.map((w) => w.overtime_hours ?? 0) }]}
+          />
+        </ChartCard>
+        <ChartCard
           title="Employees by utilization band"
           subtitle="Last 12 weeks"
           columns={["Band", "Employees"]}

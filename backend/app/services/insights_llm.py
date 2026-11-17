@@ -350,6 +350,7 @@ def _detect_dataset(t: str) -> Optional[str]:
 # phrases that name a measure, per dataset. Order matters: the more specific phrase first.
 _MEASURE_PATTERNS: dict[str, list[tuple[str, str]]] = {
     "hours": [
+        (r"overtime", "overtime_hours"),
         (r"billable (?:value|amount)|billing value|revenue", "billable_value"), (r"non[- ]?billable|internal hours", "non_billable_hours"),
         (r"billable|chargeable", "billable_hours"), (r"approved hours|hours (?:that were )?approved", "approved_hours"),
         (r"submitted hours|hours (?:waiting|awaiting)", "submitted_hours"), (r"draft hours|unsubmitted hours", "draft_hours"),
@@ -371,7 +372,7 @@ _MEASURE_PATTERNS: dict[str, list[tuple[str, str]]] = {
     ],
     "utilization": [
         (r"billable utili[sz]ation", "billable_utilization"), (r"capacity hours|available capacity", "capacity_hours"),
-        (r"billable hours", "billable_hours"), (r"logged hours|hours logged", "logged_hours"),
+        (r"overtime", "overtime_hours"), (r"billable hours", "billable_hours"), (r"logged hours|hours logged", "logged_hours"),
     ],
     "invoices": [
         (r"outstanding|unpaid|money (?:is )?(?:still )?owed|still owed|owed|receivables?|owe us", "outstanding_amount"), (r"paid amount|amount paid|been paid|payments?(?: received)?", "paid_amount"),

@@ -84,7 +84,7 @@ def billed_to_date(db: Database, project_id: str) -> float:
 def entries_in_period(db: Database, project_id: str, start: date, end: date) -> list[dict]:
     return db.fetch_all(
         """
-        SELECT e.entry_date, e.hours, t.user_id, t.status, u.full_name AS user_name
+        SELECT e.entry_date, e.hours, e.is_overtime, t.user_id, t.status, u.full_name AS user_name
         FROM timesheet_entries e
         JOIN timesheets t ON t.id = e.timesheet_id
         JOIN users u ON u.id = t.user_id
@@ -97,8 +97,11 @@ def entries_in_period(db: Database, project_id: str, start: date, end: date) -> 
 def project_assignments(db: Database, project_id: str) -> list[dict]:
     return db.fetch_all(
         """
-        SELECT a.user_id, a.bill_rate, a.start_date, a.end_date, bc.code AS bill_code, bc.bill_type
-        FROM project_assignments a JOIN bill_codes bc ON bc.id = a.bill_code_id
+        SELECT a.user_id, a.bill_rate, a.start_date, a.end_date, bc.code AS bill_code, bc.bill_type,
+               CASE WHEN pb.overtime_enabled = 1 THEN pb.overtime_percent END AS ot_percent
+        FROM project_assignments a
+        JOIN bill_codes bc ON bc.id = a.bill_code_id
+        LEFT JOIN project_bill_codes pb ON pb.project_id = a.project_id AND pb.bill_code_id = a.bill_code_id
         WHERE a.project_id = ?
         """,
         (project_id,),

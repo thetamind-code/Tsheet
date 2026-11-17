@@ -26,22 +26,42 @@ def list_projects(
     db: Database = Depends(get_db),
 ):
     is_plain_manager = current_user["role"] == "manager" and not is_admin(current_user)
-    member_id = current_user["id"] if (mine or is_plain_manager) else None  # a manager never lists others' projects
-    projects = project_repo.list_projects(db, status=status, search=search, member_id=member_id, include_history=history)
+    # A manager only ever sees the projects they manage (never another manager's); `mine` is the timesheet view,
+    # which also lists projects the caller is a member of.
+    member_id = current_user["id"] if mine else None
+    managed_by = current_user["id"] if (is_plain_manager and not mine) else None
+    projects = project_repo.list_projects(db, status=status, search=search, member_id=member_id, include_history=history, managed_by=managed_by)
     scope = org_scope.scope_of(current_user)  # org admins only see their own organization's projects
     return projects if scope is None else [p for p in projects if p.get("organization_id") == scope]
 
 
 # Fixed paths are declared before "/{project_id}" so they aren't read as a project id.
 @router.get("/next-code")
-def next_project_code(current_user: dict = Depends(require_roles("manager", "admin")), db: Database = Depends(get_db)):
-    """The code a new project gets by default (the form pre-fills it; it can be changed)."""
-    return {"project_code": project_repo.next_project_code(db)}
+def next_project_code(
+    organization_id: Optional[str] = Query(default=None),
+    current_user: dict = Depends(require_roles("manager", "admin")),
+    db: Database = Depends(get_db),
+):
+    """The code the next project of that organization gets (the form shows it read-only). Project codes are
+    always generated: PRJ-<organization code>-0001."""
+    if current_user["role"] == "manager":
+        organization_id = org_scope.acting_org(db, current_user)
+    elif org_scope.scope_of(current_user) is not None:
+        organization_id = org_scope.scope_of(current_user)
+    return {"project_code": project_repo.next_project_code(db, organization_id)}
 
 
 
 @router.get("/import-template", dependencies=[Depends(require_feature("project_import"))])
-def download_import_template(current_user: dict = Depends(require_roles("manager", "admin")), db: Database = Depends(get_db)):
+def download_import_template(
+    format: str = Query(default="xlsx", pattern="^(xlsx|csv)$"),
+    current_user: dict = Depends(require_roles("manager", "admin")), db: Database = Depends(get_db),
+):
+    if format == "csv":
+        return Response(
+            content=project_import_service.build_template_csv(), media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="tsheet-project-import-template.csv"'},
+        )
     return Response(
         content=project_import_service.build_template(db, current_user),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -73,9 +93,6 @@ def create_project(
     # fails the whole request with nothing half-created.
     if payload.bill_codes:
         project_bill_code_service.validate(db, payload.bill_codes, actor=current_user, organization_id=payload.organization_id)
-    code = (payload.project_code or "").strip()
-    if code and project_repo.get_by_code(db, code):
-        raise ConflictError(f"Project code '{code}' is already used.")
     scope = org_scope.scope_of(current_user)
     if scope is not None:  # an org admin creates projects only inside their own organization
         org_scope.ensure_org(current_user, payload.organization_id)
@@ -88,7 +105,7 @@ def create_project(
     project = project_repo.create_project(
         db,
         organization_id=payload.organization_id,
-        project_code=code or None,
+        project_code=None,  # always generated from the organization's code
         name=payload.name,
         client_name=payload.client_name,
         manager_id=payload.manager_id or current_user["id"],
@@ -110,8 +127,7 @@ def get_project(project_id: str, current_user: dict = Depends(get_current_user),
         raise NotFoundError("Project not found.")
     org_scope.ensure_project(current_user, project)
     if current_user["role"] == "manager" and not is_admin(current_user) and project.get("manager_id") != current_user["id"]:
-        if not any(m["id"] == current_user["id"] for m in project_repo.list_members(db, project_id)):
-            raise NotFoundError("Project not found.")
+        raise NotFoundError("Project not found.")  # another manager's project
     return project
 
 
@@ -138,15 +154,7 @@ def update_project(
     fields = payload.model_dump(exclude_unset=True)
     if fields.get("bill_hours") is None:
         fields.pop("bill_hours", None)  # bill hours can be changed, not cleared
-    if "project_code" in fields:
-        code = (fields["project_code"] or "").strip()
-        if not code:
-            fields.pop("project_code")  # a project always keeps a code
-        else:
-            clash = project_repo.get_by_code(db, code)
-            if clash and clash["id"] != project_id:
-                raise ConflictError(f"Project code '{code}' is already used.")
-            fields["project_code"] = code
+    fields.pop("project_code", None)  # read-only: a project keeps the code it was given
     # Every other field here stays manager-editable as before. Reassigning
     # (or unassigning) who manages the project is the one piece the
     # Superuser feature carved out as superuser-exclusive — but only block

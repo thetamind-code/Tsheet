@@ -33,6 +33,24 @@ def get_bill_code(db: Database, bill_code_id: str, user: dict) -> BillCodeOut:
     return _out(row)
 
 
+def project_prefix(project: dict) -> str:
+    """Every bill code created for a project starts with BC-<project code>-, e.g. BC-PRJ-0001-DEV."""
+    pc = (project.get("project_code") or "").strip()
+    return f"BC-{pc}-" if pc else "BC-"
+
+
+def locked_prefix(code: str, project: dict) -> Optional[str]:
+    """The project-derived start of an existing code that must stay as it is: BC-<project code>- (or, for codes made
+    before that rule, <project code>-). None when the code doesn't start with either."""
+    pc = (project.get("project_code") or "").strip()
+    if not pc:
+        return None
+    for pre in (f"BC-{pc}-", f"{pc}-"):
+        if code.upper().startswith(pre.upper()):
+            return code[: len(pre)]
+    return None
+
+
 def create_bill_code(
     db: Database, *, code: str, description: Optional[str], is_active: bool, bill_type: str = "billable",
     actor: Optional[dict] = None, organization_id: Optional[str] = None,

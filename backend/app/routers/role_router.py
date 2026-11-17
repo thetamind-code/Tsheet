@@ -6,7 +6,9 @@ to a user. See app/models/role.py for the concepts.
 Mounted at /roles. Assigning a role to a user lives at /roles/assign/{user_id}
 (rather than under /users) to keep the whole feature in this one router.
 """
-from fastapi import APIRouter, Depends, File, UploadFile
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import Response
 
 from app.db.database import Database, get_db
@@ -27,16 +29,23 @@ def list_roles(current_user: dict = Depends(require_roles("manager", "admin")), 
 def create_role(payload: RoleCreate, current_user: dict = Depends(require_roles("manager", "admin")), db: Database = Depends(get_db)):
     return role_service.create_role(db, name=payload.name, description=payload.description, base_role=payload.base_role,
         allow_admin=is_superuser(current_user), actor=current_user, organization_id=payload.organization_id,
-        position_code=payload.position_code,
     )
 
 
 # Declared before any "/{role_id}" route.
 @router.get("/next-code")
-def next_position_code(current_user: dict = Depends(require_roles("manager", "admin")), db: Database = Depends(get_db)):
-    """The code a new position gets by default (the form shows it as a hint; it can be typed over)."""
+def next_position_code(
+    organization_id: Optional[str] = Query(default=None),
+    current_user: dict = Depends(require_roles("manager", "admin")), db: Database = Depends(get_db),
+):
+    """The code a new position of that organization gets (the form shows it read-only)."""
     from app.repositories import role_repo
-    return {"position_code": role_repo.next_position_code(db)}
+    from app.services import org_scope
+    if current_user["role"] == "manager":
+        organization_id = org_scope.acting_org(db, current_user)
+    elif org_scope.scope_of(current_user) is not None:
+        organization_id = org_scope.scope_of(current_user)
+    return {"position_code": role_repo.next_position_code(db, organization_id)}
 
 
 @router.patch("/{role_id}/organization", response_model=RoleOut)

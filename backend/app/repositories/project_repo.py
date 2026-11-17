@@ -18,18 +18,26 @@ _SELECT_PROJECT = """
 """
 
 
-CODE_PREFIX = "PRJ-"
+CODE_PREFIX = "PRJ-"  # used when the project has no organization (or the organization has no code yet)
 
 
-def next_project_code(db: Database) -> str:
-    """The next free PRJ-0001 style code: one past the highest number already used."""
-    rows = db.fetch_all("SELECT project_code FROM projects WHERE project_code LIKE ?", (CODE_PREFIX + "%",))
+def code_prefix(db: Database, organization_id: Optional[str]) -> str:
+    """Project codes are PRJ-<organization code>-0001, e.g. PRJ-ABC-0001. Plain PRJ-0001 without an organization code."""
+    org = db.fetch_one("SELECT code FROM organizations WHERE id = ?", (organization_id,)) if organization_id else None
+    code = ((org or {}).get("code") or "").strip()
+    return f"{CODE_PREFIX}{code}-" if code else CODE_PREFIX
+
+
+def next_project_code(db: Database, organization_id: Optional[str] = None) -> str:
+    """The next free PRJ-ABC-0001 style code: one past the highest number already used under that prefix."""
+    prefix = code_prefix(db, organization_id)
+    rows = db.fetch_all("SELECT project_code FROM projects WHERE project_code LIKE ?", (prefix + "%",))
     top = 0
     for r in rows:
-        tail = (r["project_code"] or "")[len(CODE_PREFIX):]
+        tail = (r["project_code"] or "")[len(prefix):]
         if tail.isdigit():
             top = max(top, int(tail))
-    return f"{CODE_PREFIX}{top + 1:04d}"
+    return f"{prefix}{top + 1:04d}"
 
 
 def get_by_code(db: Database, project_code: str) -> Optional[dict]:
@@ -51,7 +59,7 @@ def create_project(
     project_code: Optional[str] = None,
 ) -> dict:
     project_id = new_uuid()
-    project_code = (project_code or "").strip() or next_project_code(db)
+    project_code = (project_code or "").strip() or next_project_code(db, organization_id)
     now = utcnow_iso()
     db.execute_write(
         """
@@ -98,9 +106,13 @@ def list_projects(
     search: Optional[str] = None,
     member_id: Optional[str] = None,
     include_history: bool = False,
+    managed_by: Optional[str] = None,
 ) -> list[dict]:
     query = _SELECT_PROJECT + " WHERE 1=1"
     params: list = []
+    if managed_by:  # only the projects this person manages (a manager never sees other managers' projects)
+        query += " AND p.manager_id = ?"
+        params.append(managed_by)
     if status:
         query += " AND p.status = ?"
         params.append(status)

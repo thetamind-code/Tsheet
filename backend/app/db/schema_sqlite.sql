@@ -102,6 +102,7 @@ CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_t
 CREATE TABLE IF NOT EXISTS organizations (
     id                  TEXT PRIMARY KEY,
     name                TEXT NOT NULL UNIQUE,
+    code                TEXT,                   -- used in this organization's project codes (ABC -> PRJ-ABC-0001)
     description         TEXT,
     is_active           INTEGER NOT NULL DEFAULT 1,
     created_at          TEXT NOT NULL,
@@ -138,6 +139,9 @@ CREATE TABLE IF NOT EXISTS project_bill_codes (
     -- an assignment with that role automatically maps this bill code (and
     -- rate) onto the assignment. NULL = not mapped to any role.
     role_id             TEXT REFERENCES roles(id) ON DELETE SET NULL,
+    -- Overtime on this line: when enabled, overtime hours are billed at overtime_percent % of bill_rate.
+    overtime_enabled INTEGER NOT NULL DEFAULT 0,
+    overtime_percent REAL,
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
@@ -243,6 +247,7 @@ CREATE TABLE IF NOT EXISTS timesheet_entries (
     task_id             TEXT REFERENCES project_tasks(id) ON DELETE SET NULL,
     entry_date          TEXT NOT NULL,
     hours               REAL NOT NULL CHECK (hours >= 0 AND hours <= 24),
+    is_overtime         INTEGER NOT NULL DEFAULT 0,  -- 1 = overtime hours (billed at the bill code's overtime %)
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );

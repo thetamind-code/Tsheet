@@ -30,7 +30,7 @@ def create_organization(
     payload: OrganizationCreate, current_user: dict = Depends(require_superuser), db: Database = Depends(get_db)
 ):
     return organization_service.create_organization(
-        db, name=payload.name, description=payload.description, is_active=payload.is_active
+        db, name=payload.name, description=payload.description, is_active=payload.is_active, code=payload.code
     )
 
 
@@ -47,5 +47,6 @@ def update_organization(
         name=payload.name,
         description=payload.description,
         is_active=payload.is_active,
+        code=payload.code,
         actor=current_user,
     )

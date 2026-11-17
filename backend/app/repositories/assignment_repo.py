@@ -4,6 +4,7 @@ from typing import Optional
 
 from app.core.security import new_uuid, utcnow_iso
 from app.db.database import Database
+from app.repositories import code_seq
 
 _SELECT = """
     SELECT a.id, a.assignment_code, a.project_id, p.name AS project_name, a.user_id, u.full_name AS user_name, u.email AS user_email,
@@ -53,14 +54,9 @@ def has_overlap(db: Database, project_id: str, user_id: str, start: date, end: d
 ASSIGNMENT_PREFIX = "ASN-"
 
 
-def next_assignment_code(db: Database) -> str:
-    """The next free ASN-0001 style code: one past the highest number already used."""
-    top = 0
-    for r in db.fetch_all("SELECT assignment_code FROM project_assignments WHERE assignment_code LIKE ?", (ASSIGNMENT_PREFIX + "%",)):
-        tail = (r["assignment_code"] or "")[len(ASSIGNMENT_PREFIX):]
-        if tail.isdigit():
-            top = max(top, int(tail))
-    return f"{ASSIGNMENT_PREFIX}{top + 1:04d}"
+def next_assignment_code(db: Database, organization_id: Optional[str] = None) -> str:
+    """The next free ASN-ABC-0001 style code (ASN-0001 without an organization code)."""
+    return code_seq.next_code(db, "project_assignments", "assignment_code", ASSIGNMENT_PREFIX, organization_id)
 
 
 def create(
@@ -73,6 +69,7 @@ def create(
     bill_rate: float,
     start_date: date,
     end_date: date,
+    organization_id: Optional[str] = None,
 ) -> dict:
     assignment_id = new_uuid()
     now = utcnow_iso()
@@ -82,7 +79,7 @@ def create(
             (id, assignment_code, project_id, user_id, role_id, bill_code_id, bill_rate, start_date, end_date, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (assignment_id, next_assignment_code(db), project_id, user_id, role_id, bill_code_id, bill_rate, start_date.isoformat(), end_date.isoformat(), now, now),
+        (assignment_id, next_assignment_code(db, organization_id), project_id, user_id, role_id, bill_code_id, bill_rate, start_date.isoformat(), end_date.isoformat(), now, now),
     )
     return get_assignment(db, assignment_id)
 
@@ -151,13 +148,29 @@ def logged_hours_by_project(db: Database, user_id: str) -> dict[str, float]:
     return {r["project_id"]: float(r["hours"] or 0) for r in rows}
 
 
+def overtime_codes_for_user(db: Database, user_id: str) -> dict[str, dict]:
+    """project_id -> overtime settings (percent, rate) available to this user on it, via the bill code their
+    assignment(s) use. Only projects whose bill code has overtime enabled are returned."""
+    rows = db.fetch_all(
+        """
+        SELECT a.project_id, pb.overtime_percent AS percent, a.bill_rate AS base, a.start_date
+        FROM project_assignments a
+        JOIN project_bill_codes pb ON pb.project_id = a.project_id AND pb.bill_code_id = a.bill_code_id
+        WHERE a.user_id = ? AND pb.overtime_enabled = 1 AND pb.overtime_percent IS NOT NULL
+        ORDER BY a.start_date
+        """,
+        (user_id,),
+    )
+    return {r["project_id"]: {"percent": float(r["percent"]), "rate": round(float(r["base"] or 0) * float(r["percent"]) / 100, 2)} for r in rows}  # latest assignment wins
+
+
 def project_details(db: Database, project_ids: list[str]) -> dict[str, dict]:
     if not project_ids:
         return {}
     marks = ",".join("?" for _ in project_ids)
     rows = db.fetch_all(
         f"""
-        SELECT p.id, p.name, p.client_name, p.status, u.full_name AS manager_name
+        SELECT p.id, p.name, p.client_name, p.status, p.bill_hours, u.full_name AS manager_name
         FROM projects p LEFT JOIN users u ON u.id = p.manager_id
         WHERE p.id IN ({marks})
         """,

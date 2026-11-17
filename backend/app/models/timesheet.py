@@ -12,6 +12,7 @@ class EntryIn(BaseModel):
     task_name: Optional[str] = None
     entry_date: date
     hours: float = Field(ge=0, le=24)
+    is_overtime: bool = False  # logged on the project's overtime bill code
 
 
 class EntryOut(BaseModel):
@@ -22,6 +23,7 @@ class EntryOut(BaseModel):
     task_name: Optional[str] = None
     entry_date: date
     hours: float
+    is_overtime: bool = False
 
 
 class TimesheetUpsert(BaseModel):

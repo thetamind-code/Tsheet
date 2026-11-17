@@ -8,3 +8,6 @@
 migrate_apple_signin
 migrate_user_removal
 migrate_position_assignment_codes
+migrate_overtime
+migrate_overtime_rate
+migrate_org_code

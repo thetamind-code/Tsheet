@@ -10,6 +10,7 @@ def list_for_project(db: Database, project_id: str) -> list[dict]:
     return db.fetch_all(
         """
         SELECT pbc.bill_code_id, pbc.bill_rate, pbc.role_id, r.name AS role_name,
+               pbc.overtime_enabled, pbc.overtime_percent,
                b.code, b.description, b.is_active, b.bill_type
         FROM project_bill_codes pbc
         JOIN bill_codes b ON b.id = pbc.bill_code_id
@@ -62,24 +63,38 @@ def get_for_project_role(db: Database, project_id: str, role_id: str) -> Optiona
     )
 
 
-def add(db: Database, *, project_id: str, bill_code_id: str, bill_rate: float, role_id: Optional[str] = None) -> None:
+def add(
+    db: Database, *, project_id: str, bill_code_id: str, bill_rate: float, role_id: Optional[str] = None,
+    overtime_enabled: bool = False, overtime_percent: Optional[float] = None,
+) -> None:
     now = utcnow_iso()
     db.execute_write(
         """
-        INSERT INTO project_bill_codes (id, project_id, bill_code_id, bill_rate, role_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO project_bill_codes (id, project_id, bill_code_id, bill_rate, role_id, overtime_enabled, overtime_percent, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (new_uuid(), project_id, bill_code_id, bill_rate, role_id, now, now),
+        (new_uuid(), project_id, bill_code_id, bill_rate, role_id, 1 if overtime_enabled else 0, overtime_percent, now, now),
     )
+
+
+_KEEP = object()  # "leave the overtime settings as they are"
 
 
 def update_rate(
-    db: Database, *, project_id: str, bill_code_id: str, bill_rate: float, role_id: Optional[str] = None
+    db: Database, *, project_id: str, bill_code_id: str, bill_rate: float, role_id: Optional[str] = None,
+    overtime_enabled=_KEEP, overtime_percent: Optional[float] = None,
 ) -> None:
-    db.execute_write(
-        "UPDATE project_bill_codes SET bill_rate = ?, role_id = ?, updated_at = ? WHERE project_id = ? AND bill_code_id = ?",
-        (bill_rate, role_id, utcnow_iso(), project_id, bill_code_id),
-    )
+    if overtime_enabled is _KEEP:
+        db.execute_write(
+            "UPDATE project_bill_codes SET bill_rate = ?, role_id = ?, updated_at = ? WHERE project_id = ? AND bill_code_id = ?",
+            (bill_rate, role_id, utcnow_iso(), project_id, bill_code_id),
+        )
+    else:
+        db.execute_write(
+            "UPDATE project_bill_codes SET bill_rate = ?, role_id = ?, overtime_enabled = ?, overtime_percent = ?, updated_at = ? "
+            "WHERE project_id = ? AND bill_code_id = ?",
+            (bill_rate, role_id, 1 if overtime_enabled else 0, overtime_percent, utcnow_iso(), project_id, bill_code_id),
+        )
 
 
 def remove(db: Database, *, project_id: str, bill_code_id: str) -> None:

@@ -13,6 +13,9 @@ class ProjectBillCodeIn(BaseModel):
     # Optional project role this bill code is mapped to on this project; an
     # assignment in that role automatically picks up this bill code and rate.
     role_id: Optional[str] = None
+    # Overtime on this line: when enabled, overtime hours are billed at `overtime_percent` % of bill_rate.
+    overtime_enabled: bool = False
+    overtime_percent: Optional[float] = Field(default=None, ge=0, le=1000)
 
 
 class ProjectBillCodeOut(BaseModel):
@@ -24,6 +27,9 @@ class ProjectBillCodeOut(BaseModel):
     bill_rate: float
     role_id: Optional[str] = None
     role_name: Optional[str] = None
+    overtime_enabled: bool = False
+    overtime_percent: Optional[float] = None
+    overtime_rate: Optional[float] = None  # bill_rate x overtime_percent / 100
 
 
 class ProjectBillCodesSet(BaseModel):

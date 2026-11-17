@@ -1,17 +1,22 @@
 import { useEffect, useState } from "react";
-import { StatusBadge, Panel } from "../lib/ui";
+import { StatusBadge, Panel, FilterTabs } from "../lib/ui";
 import { timesheetsApi, type TimesheetOut, type User } from "../lib/api";
 import { DAY_LABELS, formatShortDate, formatWeekRange, startOfWeek, toISODate, weekDatesFrom } from "../lib/dates";
 import { timesheetStatusLabel, formatHours } from "../lib/format";
 
+const TS_FILTERS = ["All", "Pending", "Approved"];
+const TS_STATUS: Record<string, string> = { Pending: "submitted", Approved: "approved" };
+
 interface EmployeeDashboardProps {
   user: User;
-  onOpenTimesheet: () => void;
+  /** Opens My Timesheet - on the given week, or the current week when none is passed. */
+  onOpenTimesheet: (weekStart?: string) => void;
 }
 
 export default function EmployeeDashboard({ user, onOpenTimesheet }: EmployeeDashboardProps) {
   const [timesheets, setTimesheets] = useState<TimesheetOut[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tsFilter, setTsFilter] = useState("All");
 
   useEffect(() => {
     timesheetsApi
@@ -60,6 +65,7 @@ export default function EmployeeDashboard({ user, onOpenTimesheet }: EmployeeDas
   ];
 
   const recentTimesheets = [...timesheets]
+    .filter((t) => tsFilter === "All" || t.status === TS_STATUS[tsFilter])
     .sort((a, b) => (a.week_start_date < b.week_start_date ? 1 : -1))
     .slice(0, 5);
 
@@ -125,7 +131,7 @@ export default function EmployeeDashboard({ user, onOpenTimesheet }: EmployeeDas
             </span>
             <div className="flex gap-2">
               <button
-                onClick={onOpenTimesheet}
+                onClick={() => onOpenTimesheet()}
                 className="h-8 px-4 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary-hover transition-colors"
               >
                 Open Timesheet
@@ -136,7 +142,7 @@ export default function EmployeeDashboard({ user, onOpenTimesheet }: EmployeeDas
       </Panel>
 
       {/* Recent timesheets */}
-      <Panel title="Recent Timesheets">
+      <Panel title="Recent Timesheets" right={<FilterTabs options={TS_FILTERS} value={tsFilter} onChange={setTsFilter} />}>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -163,9 +169,8 @@ export default function EmployeeDashboard({ user, onOpenTimesheet }: EmployeeDas
                   </td>
                   <td className="px-5 py-3.5">
                     <button
-                      onClick={ts.status === "draft" ? onOpenTimesheet : undefined}
-                      className="text-xs font-medium text-primary hover:underline disabled:text-ink-faint disabled:no-underline"
-                      disabled={ts.status !== "draft"}
+                      onClick={() => onOpenTimesheet(ts.week_start_date)}
+                      className="text-xs font-medium text-primary hover:underline"
                     >
                       {ts.status === "draft" ? "Edit" : "View"}
                     </button>
@@ -175,7 +180,7 @@ export default function EmployeeDashboard({ user, onOpenTimesheet }: EmployeeDas
               {recentTimesheets.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-5 py-12 text-center">
-                    <p className="text-sm text-ink-soft">No timesheets yet.</p>
+                    <p className="text-sm text-ink-soft">{tsFilter === "All" ? "No timesheets yet." : `No ${tsFilter.toLowerCase()} timesheets.`}</p>
                   </td>
                 </tr>
               )}

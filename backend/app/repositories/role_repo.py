@@ -3,6 +3,7 @@ from typing import Optional
 
 from app.core.security import new_uuid, utcnow_iso
 from app.db.database import Database
+from app.repositories import code_seq
 
 
 def list_roles(db: Database) -> list[dict]:
@@ -32,14 +33,9 @@ def get_role_by_name_ci(db: Database, name: str) -> Optional[dict]:
 POSITION_PREFIX = "POS-"
 
 
-def next_position_code(db: Database) -> str:
-    """The next free POS-0001 style code: one past the highest number already used."""
-    top = 0
-    for r in db.fetch_all("SELECT position_code FROM roles WHERE position_code LIKE ?", (POSITION_PREFIX + "%",)):
-        tail = (r["position_code"] or "")[len(POSITION_PREFIX):]
-        if tail.isdigit():
-            top = max(top, int(tail))
-    return f"{POSITION_PREFIX}{top + 1:04d}"
+def next_position_code(db: Database, organization_id: Optional[str] = None) -> str:
+    """The next free POS-ABC-0001 style code (POS-0001 without an organization code)."""
+    return code_seq.next_code(db, "roles", "position_code", POSITION_PREFIX, organization_id)
 
 
 def get_by_position_code(db: Database, position_code: str) -> Optional[dict]:
@@ -52,7 +48,7 @@ def create_role(
 ) -> dict:
     role_id = new_uuid()
     now = utcnow_iso()
-    position_code = (position_code or "").strip() or next_position_code(db)
+    position_code = (position_code or "").strip() or next_position_code(db, organization_id)
     db.execute_write(
         "INSERT INTO roles (id, name, position_code, description, base_role, organization_id, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (role_id, name, position_code, description, base_role, organization_id, created_by, now, now),

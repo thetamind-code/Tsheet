@@ -25,10 +25,10 @@ def list_holidays(from_: date = Query(alias="from"), to: date = Query(),
     The superuser has no organization of their own and can pass `organization_id` to look at one."""
     org = organization_id if (user["role"] == "admin" and user.get("is_superuser")) else org_scope.home_org(db, user)
     if not org:
-        return {"country": None, "holidays": []}
-    st = db.fetch_one("SELECT country_code FROM organization_settings WHERE organization_id = ?", (org,))
+        return {"country": None, "currency": None, "holidays": []}
+    st = db.fetch_one("SELECT country_code, currency FROM organization_settings WHERE organization_id = ?", (org,))
     rows = db.fetch_all(
         "SELECT id, holiday_date, name FROM holidays WHERE organization_id = ? AND holiday_date >= ? AND holiday_date <= ? "
         "ORDER BY holiday_date", (org, from_.isoformat(), to.isoformat()))
-    return {"country": (st or {}).get("country_code"),
+    return {"country": (st or {}).get("country_code"), "currency": (st or {}).get("currency"),
             "holidays": [{"id": r["id"], "date": day_str(r["holiday_date"]), "name": r["name"]} for r in rows]}

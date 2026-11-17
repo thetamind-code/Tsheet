@@ -5,6 +5,9 @@ import { ApiError, reportsApi, timesheetsApi, type TeamSummary, type TimesheetOu
 import { formatWeekRange, formatShortDate, toISODate } from "../lib/dates";
 import { timesheetStatusLabel, formatHours } from "../lib/format";
 
+const TS_FILTERS = ["All", "Pending", "Approved"];
+const TS_STATUS: Record<string, string> = { Pending: "submitted", Approved: "approved" };
+
 interface ManagerDashboardProps {
   managerId: string;
   onReview: (timesheetId: string) => void;
@@ -22,6 +25,8 @@ export default function ManagerDashboard({ onReview, onOpenMyTimesheet }: Manage
   const [timesheets, setTimesheets] = useState<TimesheetOut[] | null>(null);
   const [summary, setSummary] = useState<TeamSummary | null>(null);
   const [mine, setMine] = useState<TimesheetOut[]>([]);
+  const [mineFilter, setMineFilter] = useState("All");
+  const mineShown = mine.filter((t) => mineFilter === "All" || t.status === TS_STATUS[mineFilter]).slice(0, 5);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [reopeningId, setReopeningId] = useState<string | null>(null);
@@ -31,7 +36,7 @@ export default function ManagerDashboard({ onReview, onOpenMyTimesheet }: Manage
       .then(([ts, s, own]) => {
         setTimesheets(ts);
         setSummary(s);
-        setMine([...own].sort((a, b) => (a.week_start_date < b.week_start_date ? 1 : -1)).slice(0, 5));
+        setMine([...own].sort((a, b) => (a.week_start_date < b.week_start_date ? 1 : -1)));
       })
       .catch(() => setError("Couldn't load your team's timesheets."));
   }
@@ -238,7 +243,7 @@ export default function ManagerDashboard({ onReview, onOpenMyTimesheet }: Manage
 
       <LeaveRequestsPanel />
 
-      <Panel title="My Recent Timesheets">
+      <Panel title="My Recent Timesheets" right={<FilterTabs options={TS_FILTERS} value={mineFilter} onChange={setMineFilter} />}>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -251,7 +256,7 @@ export default function ManagerDashboard({ onReview, onOpenMyTimesheet }: Manage
               </tr>
             </thead>
             <tbody>
-              {mine.map((ts) => (
+              {mineShown.map((ts) => (
                 <tr key={ts.id} className="border-b border-line last:border-0 hover:bg-paper transition-colors">
                   <td className="px-5 py-3.5 text-sm text-ink font-medium">
                     {formatWeekRange(ts.week_start_date, ts.week_end_date)}
@@ -273,10 +278,10 @@ export default function ManagerDashboard({ onReview, onOpenMyTimesheet }: Manage
                   </td>
                 </tr>
               ))}
-              {mine.length === 0 && (
+              {mineShown.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-5 py-12 text-center">
-                    <p className="text-sm text-ink-soft">No timesheets yet.</p>
+                    <p className="text-sm text-ink-soft">{mineFilter === "All" ? "No timesheets yet." : `No ${mineFilter.toLowerCase()} timesheets.`}</p>
                   </td>
                 </tr>
               )}

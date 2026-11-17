@@ -64,6 +64,7 @@ class LineOut(BaseModel):
     cost: Optional[float] = None
     markup_pct: Optional[float] = None
     amount: float
+    is_overtime: bool = False  # an overtime effort line (hours worked as overtime, billed at the overtime rate)
 
 
 class RunTotals(BaseModel):
@@ -73,6 +74,8 @@ class RunTotals(BaseModel):
     expenses: float
     adjustments: float
     total: float
+    overtime_hours: float = 0  # of the effort hours, those worked as overtime
+    overtime_amount: float = 0  # ...and what they are worth
 
 
 class RunWarnings(BaseModel):

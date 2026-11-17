@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { XIcon } from "../lib/ui";
 import { billCodesApi, rolesApi, type BillCodeOut, type RoleOut } from "../lib/api";
 import { formatCurrency } from "../lib/format";
+import { useOrgCurrency } from "../lib/useOrgCurrency";
 
 export interface BillCodeRow {
   bill_code_id: string;
@@ -18,26 +19,45 @@ export interface BillCodeRow {
   role_id: string;
   /** Kept as text while typing; validated by billRowsValid / converted on save. */
   rate: string;
+  /** Overtime on/off for this line. When on, overtime hours bill at `overtime_percent` % of the rate. */
+  overtime_enabled: boolean;
+  /** Kept as text while typing (e.g. "150" = 1.5x the base rate). */
+  overtime_percent: string;
+}
+
+export const DEFAULT_OVERTIME_PERCENT = "150";
+
+function pctOk(enabled: boolean, pct: string) {
+  return !enabled || (pct.trim() !== "" && Number.isFinite(Number(pct)) && Number(pct) >= 0 && Number(pct) <= 1000);
+}
+
+function otRate(rate: string, pct: string, currency: string): string | null {
+  const r = Number(rate), p = Number(pct);
+  return rate.trim() !== "" && pct.trim() !== "" && Number.isFinite(r) && Number.isFinite(p) ? formatCurrency(Math.round(r * p) / 100, currency) : null;
 }
 
 export function billRowsValid(rows: BillCodeRow[]): boolean {
-  return rows.every((r) => r.rate.trim() !== "" && Number.isFinite(Number(r.rate)) && Number(r.rate) >= 0);
+  return rows.every((r) => r.rate.trim() !== "" && Number.isFinite(Number(r.rate)) && Number(r.rate) >= 0 && pctOk(r.overtime_enabled, r.overtime_percent));
 }
 
 export function billRowsPayload(rows: BillCodeRow[]) {
-  return rows.map((r) => ({ bill_code_id: r.bill_code_id, bill_rate: Number(r.rate), role_id: r.role_id || null }));
+  return rows.map((r) => ({ bill_code_id: r.bill_code_id, bill_rate: Number(r.rate), role_id: r.role_id || null, overtime_enabled: r.overtime_enabled, overtime_percent: r.overtime_enabled ? Number(r.overtime_percent) : null }));
 }
 
 export default function ProjectBillCodesEditor({
   rows,
   onChange,
   projectId,
+  organizationId,
 }: {
   rows: BillCodeRow[];
   onChange: (rows: BillCodeRow[]) => void;
   /** Set when editing an existing project so its own codes stay selectable. */
   projectId?: string;
+  /** The project's organization - its Org Settings currency is used for the overtime amount. */
+  organizationId?: string | null;
 }) {
+  const currency = useOrgCurrency(organizationId);
   const [available, setAvailable] = useState<BillCodeOut[] | null>(null);
   const [pick, setPick] = useState("");
   const [loadError, setLoadError] = useState(false);
@@ -60,20 +80,24 @@ export default function ProjectBillCodesEditor({
   // The "add" line: bill code + position + rate are filled in together, then Add appends the row.
   const [pickRole, setPickRole] = useState("");
   const [pickRate, setPickRate] = useState("");
+  const [pickOtOn, setPickOtOn] = useState(false);
+  const [pickOtPct, setPickOtPct] = useState(DEFAULT_OVERTIME_PERCENT);
   const rateOk = pickRate.trim() !== "" && Number.isFinite(Number(pickRate)) && Number(pickRate) >= 0;
-  const canAdd = !!pick && rateOk;
+  const canAdd = !!pick && rateOk && pctOk(pickOtOn, pickOtPct);
 
   function add() {
     const bc = options.find((b) => b.id === pick);
     if (!bc || !rateOk) return;
-    onChange([...rows, { bill_code_id: bc.id, code: bc.code, description: bc.description, bill_type: bc.bill_type, role_id: pickRole, rate: pickRate.trim() }]);
+    onChange([...rows, { bill_code_id: bc.id, code: bc.code, description: bc.description, bill_type: bc.bill_type, role_id: pickRole, rate: pickRate.trim(), overtime_enabled: pickOtOn, overtime_percent: pickOtPct.trim() }]);
     setPick("");
     setPickRole("");
     setPickRate("");
+    setPickOtOn(false);
+    setPickOtPct(DEFAULT_OVERTIME_PERCENT);
   }
 
   // One shared column layout so every line (and its Add / remove button) lines up; the button is always last.
-  const LINE = "grid grid-cols-[minmax(0,1fr)_9.5rem_6.5rem_3.5rem] items-center gap-2";
+  const LINE = "grid grid-cols-[minmax(0,1fr)_9.5rem_6.5rem_12rem_3.5rem] items-center gap-2";
   const selectCls = "w-full h-9 px-2 rounded-md border border-line text-sm text-ink bg-surface";
   const positionOptions = (taken: (id: string) => boolean) => (
     <>
@@ -88,11 +112,12 @@ export default function ProjectBillCodesEditor({
 
   return (
     <div className="space-y-2 overflow-x-auto">
-      <div className="min-w-[34rem] space-y-2">
+      <div className="min-w-[47rem] space-y-2">
         <div className={`${LINE} text-[11px] font-medium text-ink-faint`}>
           <span>Bill code</span>
           <span>Position</span>
           <span className="text-right pr-2">Rate</span>
+          <span title="Turn overtime on for this bill code and set the overtime rate as a percentage of its base rate.">Overtime (% of rate)</span>
           <span />
         </div>
 
@@ -125,6 +150,15 @@ export default function ProjectBillCodesEditor({
               onChange={(e) => onChange(rows.map((x) => (x.bill_code_id === r.bill_code_id ? { ...x, rate: e.target.value } : x)))}
               placeholder="0.00"
               className="w-full h-9 px-2 rounded-md border border-line text-sm text-ink bg-surface text-right"
+            />
+            <OvertimeCell
+              label={r.code}
+              enabled={r.overtime_enabled}
+              pct={r.overtime_percent}
+              rate={r.rate}
+              currency={currency}
+              onEnabled={(v) => onChange(rows.map((x) => (x.bill_code_id === r.bill_code_id ? { ...x, overtime_enabled: v, overtime_percent: v && !x.overtime_percent ? DEFAULT_OVERTIME_PERCENT : x.overtime_percent } : x)))}
+              onPct={(v) => onChange(rows.map((x) => (x.bill_code_id === r.bill_code_id ? { ...x, overtime_percent: v } : x)))}
             />
             <button
               onClick={() => onChange(rows.filter((x) => x.bill_code_id !== r.bill_code_id))}
@@ -168,6 +202,15 @@ export default function ProjectBillCodesEditor({
             aria-label="Rate for the new bill code"
             className="w-full h-9 px-2 rounded-md border border-line text-sm text-ink bg-surface text-right"
           />
+          <OvertimeCell
+            label="the new bill code"
+            enabled={pickOtOn}
+            pct={pickOtPct}
+            rate={pickRate}
+            currency={currency}
+            onEnabled={setPickOtOn}
+            onPct={setPickOtPct}
+          />
           <button
             onClick={add}
             disabled={!canAdd}
@@ -183,8 +226,46 @@ export default function ProjectBillCodesEditor({
   );
 }
 
+/** Overtime on/off switch + percentage box (+ the resulting overtime rate) for one bill code line. */
+function OvertimeCell({ label, enabled, pct, rate, currency, onEnabled, onPct }: {
+  label: string; currency: string; enabled: boolean; pct: string; rate: string; onEnabled: (v: boolean) => void; onPct: (v: string) => void;
+}) {
+  const computed = enabled ? otRate(rate, pct, currency) : null;
+  return (
+    <div className="flex items-center gap-2 h-9">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-label={`Overtime for ${label}`}
+        onClick={() => onEnabled(!enabled)}
+        className={`relative shrink-0 h-5 w-9 rounded-full transition-colors ${enabled ? "bg-primary" : "bg-line"}`}
+      >
+        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${enabled ? "left-[1.1rem]" : "left-0.5"}`} />
+      </button>
+      <div className="relative w-16 shrink-0">
+        <input
+          type="number"
+          min="0"
+          max="1000"
+          step="1"
+          value={enabled ? pct : ""}
+          disabled={!enabled}
+          onChange={(e) => onPct(e.target.value)}
+          aria-label={`Overtime percentage for ${label}`}
+          placeholder="—"
+          className="w-full h-9 pl-2 pr-5 rounded-md border border-line text-sm text-ink bg-surface text-right disabled:opacity-40"
+        />
+        <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-xs text-ink-faint pointer-events-none">%</span>
+      </div>
+      {computed && <span className="text-[11px] text-ink-soft font-mono tabular-nums truncate" title="Overtime rate">= {computed}</span>}
+    </div>
+  );
+}
+
 /** Read-only version, for a manager viewing a project's bill codes. */
-export function ProjectBillCodesReadOnly({ items }: { items: { code: string; description: string | null; bill_rate: number; is_active: boolean; bill_type?: "billable" | "non_billable"; role_name?: string | null }[] }) {
+export function ProjectBillCodesReadOnly({ items, organizationId }: { organizationId?: string | null; items: { code: string; description: string | null; bill_rate: number; is_active: boolean; bill_type?: "billable" | "non_billable"; role_name?: string | null }[] }) {
+  const currency = useOrgCurrency(organizationId);
   if (items.length === 0) return <p className="text-sm text-ink-soft py-1">No bill codes on this project.</p>;
   return (
     <div className="space-y-1">
@@ -195,7 +276,7 @@ export function ProjectBillCodesReadOnly({ items }: { items: { code: string; des
           {b.role_name && <span className="text-[10px] text-primary border border-primary/30 rounded-sm px-1">{b.role_name}</span>}
           {b.bill_type === "non_billable" && <span className="text-[10px] text-ink-soft border border-line rounded-sm px-1">Non-billable</span>}
           {!b.is_active && <span className="text-[10px] text-ink-faint border border-line rounded-sm px-1">inactive</span>}
-          <span className="ml-auto text-sm text-ink font-mono tabular-nums">{formatCurrency(b.bill_rate)}</span>
+          <span className="ml-auto text-sm text-ink font-mono tabular-nums">{formatCurrency(b.bill_rate, currency)}</span>
         </div>
       ))}
     </div>

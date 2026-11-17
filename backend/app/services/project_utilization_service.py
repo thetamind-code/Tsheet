@@ -36,7 +36,7 @@ def visible_projects(db: Database, user: dict) -> list[dict]:
         projects = project_repo.list_projects(db)
         scope = org_scope.scope_of(user)
         return projects if scope is None else [p for p in projects if p.get("organization_id") == scope]
-    return project_repo.list_projects(db, member_id=user["id"])
+    return project_repo.list_projects(db, managed_by=user["id"])  # a manager's own projects only
 
 
 def _in(ids) -> str:
@@ -56,17 +56,17 @@ def build(db: Database, user: dict, start: date, end: date, project_id: Optional
             raise NotFoundError("Project not found, or you don't have access to it.")
     pids = [p["id"] for p in projects]
     stats = {p["id"]: {"project_id": p["id"], "name": p["name"], "status": p["status"],
-                       "capacity": 0.0, "leave": 0.0, "logged": 0.0, "approved": 0.0, "billable": 0.0,
+                       "capacity": 0.0, "leave": 0.0, "logged": 0.0, "approved": 0.0, "billable": 0.0, "overtime": 0.0,
                        "people": {}, "weeks": {}} for p in projects}
     if not pids:
         return {**_finish(stats, start, end), "choices": choices}
 
     def person(pid, uid, name):
         return stats[pid]["people"].setdefault(uid, {"user_id": uid, "name": name, "capacity": 0.0, "leave": 0.0,
-                                                     "logged": 0.0, "approved": 0.0})
+                                                     "logged": 0.0, "approved": 0.0, "overtime": 0.0})
 
     def week(pid, d):
-        return stats[pid]["weeks"].setdefault(_monday(d), {"capacity": 0.0, "leave": 0.0, "logged": 0.0})
+        return stats[pid]["weeks"].setdefault(_monday(d), {"capacity": 0.0, "leave": 0.0, "logged": 0.0, "overtime": 0.0})
 
     s_iso, e_iso = start.isoformat(), end.isoformat()
     base = db.fetch_all(
@@ -117,7 +117,7 @@ def build(db: Database, user: dict, start: date, end: date, project_id: Optional
 
     # Submitted effort.
     rows = db.fetch_all(
-        f"SELECT t.user_id, t.status, e.project_id, e.entry_date, e.hours FROM timesheet_entries e "
+        f"SELECT t.user_id, t.status, e.project_id, e.entry_date, e.hours, e.is_overtime FROM timesheet_entries e "
         f"JOIN timesheets t ON t.id = e.timesheet_id WHERE e.project_id IN ({_in(pids)}) "
         "AND t.status IN ('submitted', 'approved') AND e.entry_date >= ? AND e.entry_date <= ? AND e.hours > 0",
         (*pids, s_iso, e_iso))
@@ -127,11 +127,15 @@ def build(db: Database, user: dict, start: date, end: date, project_id: Optional
         bill = any(a[0] == pid and a[1] <= day <= a[2] and a[3] == "billable" for a in assigns.get(uid, []))
         for tgt in (stats[pid], p):
             tgt["logged"] += h
+            if r["is_overtime"]:
+                tgt["overtime"] += h
             if r["status"] == "approved":
                 tgt["approved"] += h
         if bill:
             stats[pid]["billable"] += h
         week(pid, day)["logged"] += h
+        if r["is_overtime"]:
+            week(pid, day)["overtime"] += h
     return {**_finish(stats, start, end), "choices": choices}
 
 
@@ -141,20 +145,21 @@ def _pct(logged: float, cap: float) -> float:
 
 def _finish(stats: dict, start: date, end: date) -> dict:
     r1 = lambda x: round(x, 1)
-    out, tot = [], {"capacity": 0.0, "leave": 0.0, "logged": 0.0, "approved": 0.0, "billable": 0.0}
+    out, tot = [], {"capacity": 0.0, "leave": 0.0, "logged": 0.0, "approved": 0.0, "billable": 0.0, "overtime": 0.0}
     for s in stats.values():
         people = sorted(({**p, "capacity": r1(p["capacity"]), "leave": r1(p["leave"]), "logged": r1(p["logged"]),
-                          "approved": r1(p["approved"]), "utilization": _pct(p["logged"], p["capacity"])}
+                          "approved": r1(p["approved"]), "overtime": r1(p["overtime"]), "utilization": _pct(p["logged"], p["capacity"])}
                          for p in s["people"].values()), key=lambda x: x["name"])
         weeks = [{"week_start_date": w.isoformat(), "capacity": r1(v["capacity"]), "leave": r1(v["leave"]),
-                  "logged": r1(v["logged"]), "utilization": _pct(v["logged"], v["capacity"])}
+                  "logged": r1(v["logged"]), "overtime": r1(v["overtime"]), "utilization": _pct(v["logged"], v["capacity"])}
                  for w, v in sorted(s["weeks"].items())]
         if not people and not weeks and s["capacity"] == 0 and s["logged"] == 0:
             continue  # nobody on it in this period
         out.append({"project_id": s["project_id"], "name": s["name"], "status": s["status"],
                     "capacity_hours": r1(s["capacity"]), "leave_hours": r1(s["leave"]),
                     "logged_hours": r1(s["logged"]), "approved_hours": r1(s["approved"]),
-                    "billable_hours": r1(s["billable"]), "utilization": _pct(s["logged"], s["capacity"]),
+                    "billable_hours": r1(s["billable"]), "overtime_hours": r1(s["overtime"]),
+                    "utilization": _pct(s["logged"], s["capacity"]),
                     "people": people, "weekly": weeks})
         for k in tot:
             tot[k] += s[k]
@@ -162,5 +167,5 @@ def _finish(stats: dict, start: date, end: date) -> dict:
     return {"from": start.isoformat(), "to": end.isoformat(), "hours_per_day": HOURS_PER_DAY,
             "totals": {"capacity_hours": r1(tot["capacity"]), "leave_hours": r1(tot["leave"]),
                        "logged_hours": r1(tot["logged"]), "approved_hours": r1(tot["approved"]),
-                       "billable_hours": r1(tot["billable"]), "utilization": _pct(tot["logged"], tot["capacity"])},
+                       "billable_hours": r1(tot["billable"]), "overtime_hours": r1(tot["overtime"]), "utilization": _pct(tot["logged"], tot["capacity"])},
             "projects": out}

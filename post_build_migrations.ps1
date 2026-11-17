@@ -52,7 +52,12 @@ $steps = @(
     "compose -f docker-compose.yml exec backend python -m scripts.migrate_bill_code_owner",
     "compose -f docker-compose.yml exec backend python -m scripts.migrate_user_removal",
     "compose -f docker-compose.yml exec backend python -m scripts.migrate_position_assignment_codes",
-    "compose -f docker-compose.yml exec backend python -m scripts.migrate_apple_signin"
+    "compose -f docker-compose.yml exec backend python -m scripts.migrate_apple_signin",
+    "compose -f docker-compose.yml exec backend python -m scripts.migrate_overtime",
+    "compose -f docker-compose.yml exec backend python -m scripts.migrate_overtime_rate",
+    "compose -f docker-compose.yml exec backend python -m scripts.migrate_org_code"
+    
+    
 )
 
 $total = $steps.Count

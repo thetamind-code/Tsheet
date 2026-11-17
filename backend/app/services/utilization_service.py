@@ -44,8 +44,8 @@ def build(db: Database, weeks: int = 12, today: date | None = None, organization
     def is_billable(user_id: str, project_id: str, day: date) -> bool:
         return any(s <= day <= e and bt == "billable" for s, e, bt in bill.get((user_id, project_id), []))
 
-    wk = {w: {"week_start_date": w.isoformat(), "logged_hours": 0.0, "billable_hours": 0.0, "capacity_hours": 0.0} for w in week_starts}
-    per = {pid: {"name": p["name"], "manager": p.get("manager_name") or "No manager", "logged": 0.0, "billable": 0.0, "capacity": 0.0}
+    wk = {w: {"week_start_date": w.isoformat(), "logged_hours": 0.0, "billable_hours": 0.0, "overtime_hours": 0.0, "capacity_hours": 0.0} for w in week_starts}
+    per = {pid: {"name": p["name"], "manager": p.get("manager_name") or "No manager", "logged": 0.0, "billable": 0.0, "overtime": 0.0, "capacity": 0.0}
            for pid, p in people.items()}
 
     for pid, sw in start_week.items():
@@ -65,6 +65,9 @@ def build(db: Database, weeks: int = 12, today: date | None = None, organization
             continue
         w["logged_hours"] += hours
         per[uid]["logged"] += hours
+        if r.get("is_overtime"):
+            w["overtime_hours"] += hours
+            per[uid]["overtime"] += hours
         if billable:
             w["billable_hours"] += hours
             per[uid]["billable"] += hours
@@ -72,8 +75,8 @@ def build(db: Database, weeks: int = 12, today: date | None = None, organization
     by_person = [v for v in per.values() if v["capacity"] > 0]
     mgr: dict[str, dict] = {}
     for v in by_person:
-        m = mgr.setdefault(v["manager"], {"name": v["manager"], "logged": 0.0, "billable": 0.0, "capacity": 0.0, "people": 0})
-        m["logged"] += v["logged"]; m["billable"] += v["billable"]; m["capacity"] += v["capacity"]; m["people"] += 1
+        m = mgr.setdefault(v["manager"], {"name": v["manager"], "logged": 0.0, "billable": 0.0, "overtime": 0.0, "capacity": 0.0, "people": 0})
+        m["logged"] += v["logged"]; m["billable"] += v["billable"]; m["overtime"] += v["overtime"]; m["capacity"] += v["capacity"]; m["people"] += 1
     r1 = lambda x: round(x, 1)
     clean = lambda d: {k: (r1(v) if isinstance(v, float) else v) for k, v in d.items()}
     return {

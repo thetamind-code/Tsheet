@@ -72,12 +72,12 @@ def replace_entries(db: Database, timesheet_id: str, entries: list[dict]) -> Non
         db.execute_write(
             """
             INSERT INTO timesheet_entries (
-                id, timesheet_id, project_id, task_id, task_name, entry_date, hours, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, timesheet_id, project_id, task_id, task_name, entry_date, hours, is_overtime, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_uuid(), timesheet_id, e["project_id"], e.get("task_id"), e.get("task_name"),
-                e["entry_date"], e["hours"], now, now,
+                e["entry_date"], e["hours"], 1 if e.get("is_overtime") else 0, now, now,
             ),
         )
     db.execute_write(

@@ -126,9 +126,12 @@ def compute_effort(db: Database, project_id: str, start: date, end: date) -> tup
         if a["bill_type"] == "non_billable":
             non_billable += hours
             continue
-        key = (e["user_id"], a["bill_code"], _f(a["bill_rate"]))
-        g = groups.setdefault(key, {"user_id": e["user_id"], "user_name": e["user_name"], "bill_code": a["bill_code"],
-                                    "rate": _f(a["bill_rate"]), "hours": 0.0})
+        code, rate = a["bill_code"], _f(a["bill_rate"])
+        if e.get("is_overtime") and a.get("ot_percent") is not None:  # overtime: same code, base rate x overtime %
+            code, rate = f"{code}{OT_SUFFIX}", _r2(rate * _f(a["ot_percent"]) / 100)
+        key = (e["user_id"], code, rate)
+        g = groups.setdefault(key, {"user_id": e["user_id"], "user_name": e["user_name"], "bill_code": code,
+                                    "rate": rate, "hours": 0.0})
         g["hours"] += hours
     lines = []
     for g in sorted(groups.values(), key=lambda x: (x["user_name"].lower(), x["bill_code"])):
@@ -217,6 +220,13 @@ def list_runs(db: Database, user: dict, project_id: Optional[str] = None) -> lis
     return [_summary(r) for r in rows]
 
 
+OT_SUFFIX = " (OT)"
+
+
+def _is_ot_line(l: dict) -> bool:
+    return str(l.get("bill_code") or "").endswith(OT_SUFFIX)
+
+
 def _totals(run: dict, lines: list[dict]) -> RunTotals:
     by = lambda k: _r2(sum(_f(l["amount"]) for l in lines if l["kind"] == k))  # noqa: E731
     effort = by("effort")
@@ -224,7 +234,9 @@ def _totals(run: dict, lines: list[dict]) -> RunTotals:
     fixed, exp, adj = by("fixed"), by("expense"), by("adjustment")
     # Fixed Price: the invoice is the fixed price. Effort and extra costs are costs the price has to cover.
     total = _r2(billed + exp + adj) if run["billing_model"] == "time_material" else _r2(fixed)
-    return RunTotals(effort_value=effort, effort_billed=billed, fixed=fixed, expenses=exp, adjustments=adj, total=total)
+    ot = [l for l in lines if l["kind"] == "effort" and _is_ot_line(l)]
+    return RunTotals(effort_value=effort, effort_billed=billed, fixed=fixed, expenses=exp, adjustments=adj, total=total,
+                     overtime_hours=_r2(sum(_f(l["hours"]) for l in ot)), overtime_amount=_r2(sum(_f(l["amount"]) for l in ot)))
 
 
 def _financials(db: Database, run: dict, settings: dict) -> Optional[FixedFinancials]:
@@ -267,6 +279,7 @@ def get_run(db: Database, user: dict, run_id: str) -> RunDetail:
                 hours=None if l["hours"] is None else _f(l["hours"]), rate=None if l["rate"] is None else _f(l["rate"]),
                 cost=None if l["cost"] is None else _f(l["cost"]),
                 markup_pct=None if l["markup_pct"] is None else _f(l["markup_pct"]), amount=_f(l["amount"]),
+                is_overtime=l["kind"] == "effort" and _is_ot_line(l),
             )
             for l in lines
         ],
@@ -404,6 +417,9 @@ def _summary_rows(d: RunDetail) -> list[list]:
             ["Period", f"{d.period_start.isoformat()} to {d.period_end.isoformat()}"],
             ["Billing model", "Fixed Price" if d.billing_model == "fixed_price" else "Time & Material"],
             ["Currency", d.currency], ["Status", d.status.capitalize()], ["Invoice reference", d.invoice_ref or ""]]
+    if t.overtime_hours > 0:
+        rows.append(["Overtime hours (included in effort)", t.overtime_hours])
+        rows.append(["Overtime amount (included in effort)", t.overtime_amount])
     if d.billing_model == "time_material":
         rows.append(["Effort (approved hours x rates)", t.effort_billed])
     else:
@@ -555,6 +571,9 @@ def export_xlsx(detail: RunDetail) -> bytes:
         for i, l in enumerate(effort):
             line([l.user_name, l.bill_code, l.hours, l.rate, l.amount], [None, None, plain, money, money], i % 2)
         subtotal("Subtotal - Effort cost", [None, round(sum(l.hours or 0 for l in effort), 2), None, d.totals.effort_value], [None, plain, None, money])
+        if d.totals.overtime_hours > 0:
+            row -= 1
+            subtotal("  of which overtime", [None, d.totals.overtime_hours, None, d.totals.overtime_amount], [None, plain, None, money])
     else:
         empty("No approved billable hours in this period.")
 

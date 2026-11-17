@@ -67,7 +67,7 @@ export default function CreateRolePanel({
 
   return (
     <Panel
-      title="Create Position"
+      title="Project Position"
       subtitle="Define roles with the access they carry (Employee or Manager)."
       right={
         <div className="flex gap-1">
@@ -144,7 +144,6 @@ function SingleRoleForm({ onCreated, orgs }: { onCreated: () => void; orgs: Orga
   const [orgId, setOrgId] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [posCode, setPosCode] = useState("");
   const [nextCode, setNextCode] = useState("");
   const [baseRole, setBaseRole] = useState<"employee" | "manager">("employee");
   const [busy, setBusy] = useState(false);
@@ -157,14 +156,13 @@ function SingleRoleForm({ onCreated, orgs }: { onCreated: () => void; orgs: Orga
     setError(null);
     setDone(null);
     try {
-      const r = await rolesApi.create(name.trim(), baseRole, description.trim() || undefined, orgs ? orgId || null : null, posCode.trim());
+      const r = await rolesApi.create(name.trim(), baseRole, description.trim() || undefined, orgs ? orgId || null : null);
       setDone(`Created the "${r.name}" position${r.position_code ? ` (${r.position_code})` : ""}.`);
       setName("");
-      setPosCode("");
-      rolesApi.nextCode().then((n) => setNextCode(n.position_code)).catch(() => {});
       setDescription("");
       setBaseRole("employee");
       setOrgId("");
+      setCodeTick((t) => t + 1);
       onCreated();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't create that role.");
@@ -175,16 +173,18 @@ function SingleRoleForm({ onCreated, orgs }: { onCreated: () => void; orgs: Orga
 
   const input = "mt-1 w-full h-9 px-2.5 rounded-md border border-line text-sm text-ink bg-surface";
   const label = "text-[11px] font-medium text-ink-soft";
+  // The code is generated (POS-<Org Code>-0001): refreshed when the organization changes and after each create.
+  const [codeTick, setCodeTick] = useState(0);
   useEffect(() => {
-    rolesApi.nextCode().then((n) => setNextCode(n.position_code)).catch(() => {});
-  }, []);
+    rolesApi.nextCode(orgId || null).then((n) => setNextCode(n.position_code)).catch(() => setNextCode(""));
+  }, [orgId, codeTick]);
 
   return (
     <div className="space-y-4">
       <div className="grid sm:grid-cols-[1fr_2fr_1fr] gap-3">
         <div>
           <label className={label}>Position code</label>
-          <input value={posCode} onChange={(e) => setPosCode(e.target.value)} placeholder={nextCode ? `Auto: ${nextCode}` : "Auto-generated"} maxLength={40} className={`${input} font-mono`} />
+          <input value={nextCode} readOnly aria-readonly placeholder="Generated automatically" className={`${input} font-mono bg-line/40 text-ink-soft cursor-not-allowed focus:outline-none`} />
         </div>
         <div>
           <label className={label}>Role name *</label>

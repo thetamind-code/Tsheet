@@ -15,20 +15,31 @@ const RANGES = [
   { weeks: 12, label: "Last 12 weeks" },
   { weeks: 26, label: "Last 26 weeks" },
 ];
+// How far forward the period runs. Hours logged on later dates (e.g. next week's overtime, already submitted) only show
+// once the period reaches them; the working days in between then count as capacity too.
+const THROUGH = [
+  { id: "today", label: "Through today" },
+  { id: "month", label: "Through end of month" },
+  { id: "4w", label: "Through next 4 weeks" },
+];
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
 const tone = (u: number) => (u > 100 ? "text-danger" : u >= 80 ? "text-success" : u >= 50 ? "text-warning" : "text-ink-soft");
 
 export default function ProjectUtilizationView({ embedded = false }: { embedded?: boolean }) {
   const [projectId, setProjectId] = useState("");
   const [weeks, setWeeks] = useState(12);
+  const [through, setThrough] = useState("today");
   const [data, setData] = useState<ProjectUtilization | null>(null);
   const [choices, setChoices] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const end = new Date();
-    const start = new Date();
-    start.setDate(end.getDate() - weeks * 7 + 1);
+    const today = new Date();
+    const end = new Date(today);
+    if (through === "month") end.setMonth(today.getMonth() + 1, 0);
+    else if (through === "4w") end.setDate(today.getDate() + 28);
+    const start = new Date(today);
+    start.setDate(today.getDate() - weeks * 7 + 1);
     setData(null);
     projectUtilizationApi
       .get({ project_id: projectId || undefined, start_date: iso(start), end_date: iso(end) })
@@ -38,32 +49,37 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
         setError(null);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load utilization."));
-  }, [projectId, weeks]);
+  }, [projectId, weeks, through]);
 
   const d = useMemo(() => {
     if (!data) return null;
     const projects = data.projects;
     const byProject: Datum[] = projects.map((p) => ({ label: p.name, value: p.utilization })).sort((a, b) => b.value - a.value);
-    const weekMap = new Map<string, { capacity: number; leave: number; logged: number }>();
+    const weekMap = new Map<string, { capacity: number; leave: number; logged: number; overtime: number }>();
     projects.forEach((p) =>
       p.weekly.forEach((w) => {
-        const x = weekMap.get(w.week_start_date) ?? { capacity: 0, leave: 0, logged: 0 };
-        x.capacity += w.capacity; x.leave += w.leave; x.logged += w.logged;
+        const x = weekMap.get(w.week_start_date) ?? { capacity: 0, leave: 0, logged: 0, overtime: 0 };
+        x.capacity += w.capacity; x.leave += w.leave; x.logged += w.logged; x.overtime += w.overtime ?? 0;
         weekMap.set(w.week_start_date, x);
       })
     );
     const weekly = [...weekMap.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([week, v]) => ({ week, ...v }));
-    const personMap = new Map<string, { name: string; capacity: number; logged: number }>();
+    const personMap = new Map<string, { name: string; capacity: number; logged: number; overtime: number }>();
     projects.forEach((p) =>
       p.people.forEach((x) => {
-        const v = personMap.get(x.user_id) ?? { name: x.name, capacity: 0, logged: 0 };
-        v.capacity += x.capacity; v.logged += x.logged;
+        const v = personMap.get(x.user_id) ?? { name: x.name, capacity: 0, logged: 0, overtime: 0 };
+        v.capacity += x.capacity; v.logged += x.logged; v.overtime += x.overtime ?? 0;
         personMap.set(x.user_id, v);
       })
     );
     const byPerson: Datum[] = [...personMap.values()]
       .filter((v) => v.capacity > 0)
       .map((v) => ({ label: v.name, value: pct(v.logged, v.capacity) }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 15);
+    const overtimeByPerson: Datum[] = [...personMap.values()]
+      .filter((v) => v.overtime > 0)
+      .map((v) => ({ label: v.name, value: Math.round(v.overtime * 10) / 10 }))
       .sort((a, b) => b.value - a.value)
       .slice(0, 15);
     const bands = [
@@ -74,7 +90,7 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
     ] as const;
     const personUtil = [...personMap.values()].filter((v) => v.capacity > 0).map((v) => pct(v.logged, v.capacity));
     const bandData: Datum[] = bands.map(([label, f]) => ({ label, value: personUtil.filter(f).length })).filter((b) => b.value > 0);
-    return { projects, byProject, weekly, byPerson, bandData };
+    return { projects, byProject, weekly, byPerson, bandData, overtimeByPerson };
   }, [data]);
 
   const t = data?.totals;
@@ -83,6 +99,7 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
         { label: "Utilization", value: `${t.utilization}%`, accent: tone(t.utilization) },
         { label: "Capacity (net of leave)", value: `${t.capacity_hours}h` },
         { label: "Effort submitted", value: `${t.logged_hours}h` },
+        { label: "Overtime", value: `${t.overtime_hours ?? 0}h` },
         { label: "Approved leave", value: `${t.leave_hours}h` },
       ]
     : [];
@@ -117,6 +134,16 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
               <option key={r.weeks} value={r.weeks}>{r.label}</option>
             ))}
           </select>
+          <select
+            aria-label="Through"
+            value={through}
+            onChange={(e) => setThrough(e.target.value)}
+            className="rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-ink"
+          >
+            {THROUGH.map((t) => (
+              <option key={t.id} value={t.id}>{t.label}</option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -125,7 +152,7 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
 
       {d && (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             {cards.map((c) => (
               <div key={c.label} className="bg-surface border border-line rounded-lg p-5">
                 <p className="text-xs font-medium text-ink-soft mb-1.5">{c.label}</p>
@@ -164,6 +191,24 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
                   { name: "Leave", color: SERIES[1], values: d.weekly.map((w) => w.leave) },
                 ]}
               />
+            </ChartCard>
+            <ChartCard
+              title="Overtime hours"
+              subtitle="Hours logged on overtime rows, per week"
+              columns={["Week of", "Overtime h"]}
+              rows={d.weekly.map((w) => [w.week, Math.round(w.overtime * 10) / 10])}
+              empty={d.weekly.every((w) => w.overtime === 0)}
+            >
+              <ColumnChart data={d.weekly.map((w) => ({ label: formatShortDate(w.week), value: Math.round(w.overtime * 10) / 10 }))} unit="h" />
+            </ChartCard>
+            <ChartCard
+              title="Overtime by person"
+              subtitle="Hours, top 15"
+              columns={["Person", "Overtime h"]}
+              rows={d.overtimeByPerson.map((x) => [x.label, x.value])}
+              empty={d.overtimeByPerson.length === 0}
+            >
+              <HBarChart data={d.overtimeByPerson} unit="h" />
             </ChartCard>
             {d.projects.length > 1 && (
               <ChartCard
@@ -219,6 +264,7 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
                       <th className="px-3 py-2.5 font-medium text-right">Submitted</th>
                       <th className="px-3 py-2.5 font-medium text-right">Approved</th>
                       <th className="px-3 py-2.5 font-medium text-right">Billable</th>
+                      <th className="px-3 py-2.5 font-medium text-right">Overtime</th>
                       <th className="px-5 py-2.5 font-medium text-right">Utilization</th>
                     </tr>
                   </thead>
@@ -226,7 +272,7 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
                     {d.projects.map((p) => (
                       <tr key={p.project_id} className="border-b border-line last:border-0">
                         <td className="px-5 py-2.5 text-ink font-medium">{p.name}</td>
-                        {[p.capacity_hours, p.leave_hours, p.logged_hours, p.approved_hours, p.billable_hours].map((v, i) => (
+                        {[p.capacity_hours, p.leave_hours, p.logged_hours, p.approved_hours, p.billable_hours, p.overtime_hours ?? 0].map((v, i) => (
                           <td key={i} className="px-3 py-2.5 text-right font-mono tabular-nums">{v}h</td>
                         ))}
                         <td className={`px-5 py-2.5 text-right font-mono tabular-nums font-semibold ${tone(p.utilization)}`}>{p.utilization}%</td>
@@ -249,6 +295,7 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
                       <th className="px-3 py-2.5 font-medium text-right">Leave</th>
                       <th className="px-3 py-2.5 font-medium text-right">Submitted</th>
                       <th className="px-3 py-2.5 font-medium text-right">Approved</th>
+                      <th className="px-3 py-2.5 font-medium text-right">Overtime</th>
                       <th className="px-5 py-2.5 font-medium text-right">Utilization</th>
                     </tr>
                   </thead>
@@ -256,7 +303,7 @@ export default function ProjectUtilizationView({ embedded = false }: { embedded?
                     {d.projects[0].people.map((x) => (
                       <tr key={x.user_id} className="border-b border-line last:border-0">
                         <td className="px-5 py-2.5 text-ink">{x.name}</td>
-                        {[x.capacity, x.leave, x.logged, x.approved].map((v, i) => (
+                        {[x.capacity, x.leave, x.logged, x.approved, x.overtime ?? 0].map((v, i) => (
                           <td key={i} className="px-3 py-2.5 text-right font-mono tabular-nums">{v}h</td>
                         ))}
                         <td className={`px-5 py-2.5 text-right font-mono tabular-nums font-semibold ${tone(x.utilization)}`}>{x.utilization}%</td>

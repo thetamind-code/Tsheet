@@ -168,6 +168,12 @@ def save_draft(db: Database, current_user: dict, payload: TimesheetUpsert) -> di
                 raise NotFoundError("One of the selected tasks doesn't belong to its project. Pick the task again.")
             e["task_name"] = tasks[e["task_id"]]["name"]
 
+    if any(e.get("is_overtime") for e in entries):
+        available = assignment_repo.overtime_codes_for_user(db, current_user["id"])
+        for e in entries:
+            if e.get("is_overtime") and e["project_id"] not in available:
+                raise ConflictError("Overtime hours can only be logged on a project that has overtime enabled on your bill code.")
+
     timesheet_repo.replace_entries(db, timesheet["id"], entries)
     if payload.employee_comment is not None:
         # The summary may carry formatting (bold, lists, colours...) - keep only the safe subset.

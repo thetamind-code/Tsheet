@@ -141,7 +141,6 @@ export default function ProjectsPage({
     setCreating(true);
     try {
       await projectsApi.create({
-        project_code: newCode.trim() || undefined,
         name: newName.trim(),
         client_name: newClient.trim() || undefined,
         manager_id: newManagerId || undefined,
@@ -197,7 +196,7 @@ export default function ProjectsPage({
       .then((items) => {
         setDetailBillItems(items);
         setDetailBillRows(
-          items.map((b) => ({ bill_code_id: b.bill_code_id, code: b.code, description: b.description, bill_type: b.bill_type, role_id: b.role_id ?? "", rate: String(b.bill_rate) }))
+          items.map((b) => ({ bill_code_id: b.bill_code_id, code: b.code, description: b.description, bill_type: b.bill_type, role_id: b.role_id ?? "", rate: String(b.bill_rate), overtime_enabled: !!b.overtime_enabled, overtime_percent: b.overtime_percent != null ? String(b.overtime_percent) : "" }))
         );
       })
       .catch(() => setDetailError("Couldn't load bill codes."));
@@ -214,7 +213,6 @@ export default function ProjectsPage({
     setDetailError(null);
     try {
       await projectsApi.update(detailProject.id, {
-        project_code: detailCode.trim() || undefined,
         name: detailName.trim(),
         client_name: detailClient.trim() || null,
         manager_id: detailManagerId || null,
@@ -315,7 +313,7 @@ export default function ProjectsPage({
                     onClick={() => { setAddMenu(false); setShowAdd(false); setShowImport(true); }}
                     className="w-full text-left px-3 py-2 text-sm text-ink hover:bg-paper"
                   >
-                    Import projects (.xlsx)
+                    Import projects (.xlsx / .csv)
                   </button>
                 )}
               </div>
@@ -343,11 +341,12 @@ export default function ProjectsPage({
               Project code
               <input
                 value={newCode}
-                onChange={(e) => setNewCode(e.target.value)}
-                placeholder="PRJ-0001"
-                className="h-10 px-3 rounded-md border border-line text-sm text-ink font-mono focus:outline-none focus:border-primary transition-all"
+                readOnly
+                aria-readonly
+                placeholder="Generated automatically"
+                className="h-10 px-3 rounded-md border border-line bg-line/40 text-sm text-ink-soft font-mono cursor-not-allowed focus:outline-none"
               />
-              <span className="text-[11px] text-ink-faint">Generated automatically — change it if you use your own codes, or clear it to get the next free one.</span>
+              <span className="text-[11px] text-ink-faint">Generated automatically from the organization code. It can't be edited.</span>
             </label>
             <input
               value={newName}
@@ -375,7 +374,7 @@ export default function ProjectsPage({
             </select>}
             {isSuperuser && <select
               value={newOrganizationId}
-              onChange={(e) => setNewOrganizationId(e.target.value)}
+              onChange={(e) => { setNewOrganizationId(e.target.value); projectsApi.nextCode(e.target.value).then(setNewCode).catch(() => setNewCode("")); }}
               className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all bg-surface"
             >
               <option value="">Organization (optional)</option>
@@ -425,7 +424,7 @@ export default function ProjectsPage({
             <p className="text-[11px] text-ink-faint">
               Each bill code carries a rate specific to this project, and a code can belong to only one project.
             </p>
-            <ProjectBillCodesEditor rows={newBillRows} onChange={setNewBillRows} />
+            <ProjectBillCodesEditor rows={newBillRows} onChange={setNewBillRows} organizationId={newOrganizationId || undefined} />
           </div>
           )}
           <div className="flex gap-2">
@@ -467,8 +466,9 @@ export default function ProjectsPage({
                   Project code
                   <input
                     value={detailCode}
-                    onChange={(e) => setDetailCode(e.target.value)}
-                    className="h-9 px-2.5 rounded-md border border-line text-sm text-ink font-mono focus:outline-none focus:border-primary transition-all"
+                    readOnly
+                    aria-readonly
+                    className="h-9 px-2.5 rounded-md border border-line bg-line/40 text-sm text-ink-soft font-mono cursor-not-allowed focus:outline-none"
                   />
                 </label>
                 <label className="flex flex-col gap-1 text-xs text-ink-soft sm:col-span-2">
@@ -571,12 +571,12 @@ export default function ProjectsPage({
                 <h4 className="text-xs font-semibold text-ink-soft uppercase tracking-wide mb-2">Bill codes &amp; rates</h4>
                 {canEditBillCodes ? (
                   detailBillRows ? (
-                    <ProjectBillCodesEditor rows={detailBillRows} onChange={setDetailBillRows} projectId={detailProject.id} />
+                    <ProjectBillCodesEditor rows={detailBillRows} onChange={setDetailBillRows} projectId={detailProject.id} organizationId={detailOrganizationId || detailProject.organization_id} />
                   ) : (
                     <p className="text-sm text-ink-soft py-1">Loading…</p>
                   )
                 ) : detailBillItems ? (
-                  <ProjectBillCodesReadOnly items={detailBillItems} />
+                  <ProjectBillCodesReadOnly items={detailBillItems} organizationId={detailProject.organization_id} />
                 ) : (
                   <p className="text-sm text-ink-soft py-1">Loading…</p>
                 )}

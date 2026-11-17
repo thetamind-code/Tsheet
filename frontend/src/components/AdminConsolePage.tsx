@@ -42,14 +42,14 @@ const SECTIONS: ConsoleSection[] = [
     ],
   },
   {
-    title: "Projects & work",
-    subtitle: "Projects, tasks and who is on them.",
+    title: "Project & Work",
+    subtitle: "Projects, bill codes, positions, assignments and tasks.",
     cards: [
       { id: "projects", label: "Project Setup", description: "Create and manage every project in the org.", icon: FolderIcon },
+      { id: "bill-codes", label: "Project Bill Codes", description: "Maintain bill codes (master data) used for project billing.", icon: ClockIcon },
+      { id: "project-roles", label: "Project Position", description: "Define positions (project roles) and the access level each one carries.", icon: UsersIcon },
       { id: "project-assignment", label: "Project Assignment", description: "Assign users to projects by role and dates.", icon: FolderIcon },
       { id: "tasks", label: "Tasks", description: "Break projects into tasks and milestones with owners and due dates.", icon: CheckCircleIcon },
-      { id: "bill-codes", label: "Project Bill Codes", description: "Maintain bill codes (master data) used for project billing.", icon: ClockIcon },
-      { id: "project-roles", label: "Create Position", description: "Define positions (project roles) and the access level each one carries.", icon: UsersIcon },
     ],
   },
   {
@@ -197,6 +197,8 @@ export default function AdminConsolePage({ userName, onNavigate, licenseActive, 
                 </span>
               </button>
             ))}
+            {/* odd card count leaves one cell empty: fill it white like the cards, not the divider grey */}
+            {section.cards.length % 2 === 1 && <div aria-hidden className="hidden sm:block bg-surface" />}
           </div>
         </Panel>
       ))}

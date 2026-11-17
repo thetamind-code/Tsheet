@@ -41,4 +41,8 @@ class MyAssignedProjectOut(BaseModel):
     manager_name: Optional[str] = None
     status: str
     total_hours: float  # hours the user has logged against the project
+    standard_hours: float = 8  # the project's standard (billable) hours per working day; more than that is overtime
+    overtime_enabled: bool = False  # overtime can be logged on this project (the user's bill code has overtime on)
+    overtime_percent: Optional[float] = None  # overtime rate as a % of the bill code's rate
+    overtime_rate: Optional[float] = None
     assigned_hours: float  # working days (Mon-Fri) in their assignment(s) x 8h
