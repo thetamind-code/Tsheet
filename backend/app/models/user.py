@@ -100,8 +100,10 @@ class UserCreate(BaseModel):
     to deliver it any other way."""
     email: EmailStr
     full_name: str = Field(min_length=1, max_length=255)
-    role: PromotableRole = "employee"
+    role: AssignableRole = "employee"   # "admin" is accepted only from the superuser (checked in the router)
     manager_id: Optional[str] = None
+    # Superuser creating an Admin: the one organization that Admin manages.
+    organization_id: Optional[str] = None
     password: Optional[str] = None
     # Also give the new person a license seat right away (only if a valid license with a free seat exists).
     assign_license: bool = False

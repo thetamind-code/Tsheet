@@ -58,6 +58,8 @@ def create_user(payload: UserCreate, current_user: dict = Depends(require_admin)
     """Create one account (superuser, or an org Admin for their own organization). Who the person reports to is
     required, and can be a Manager or an Admin. A license seat is assigned only when assign_license is set
     (and a valid license with a free seat exists); otherwise that stays on the Activation Codes page."""
+    if payload.role == "admin" and not is_superuser(current_user):
+        raise ForbiddenError("Only the superuser can create an Admin.")
     out = user_import_service.create_user(
         db,
         email=payload.email,
@@ -66,6 +68,7 @@ def create_user(payload: UserCreate, current_user: dict = Depends(require_admin)
         manager_id=payload.manager_id,
         password=payload.password,
         actor=current_user,
+        organization_id=payload.organization_id,
     )
     if payload.assign_license:
         ok, msg = licensing_service.assign_new_user_seat(db, out.user.id, current_user)

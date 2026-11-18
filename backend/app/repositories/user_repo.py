@@ -14,16 +14,17 @@ def create_user(
     hashed_password: Optional[str] = None,
     auth_provider: str = "local",
     manager_id: Optional[str] = None,
+    organization_id: Optional[str] = None,
 ) -> dict:
     user_id = new_uuid()
     now = utcnow_iso()
     db.execute_write(
         """
         INSERT INTO users (
-            id, email, hashed_password, full_name, role, manager_id, auth_provider, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, email, hashed_password, full_name, role, manager_id, organization_id, auth_provider, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (user_id, email, hashed_password, full_name, role, manager_id, auth_provider, now, now),
+        (user_id, email, hashed_password, full_name, role, manager_id, organization_id, auth_provider, now, now),
     )
     return get_by_id(db, user_id)
 

@@ -283,7 +283,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
 
   return (
     <div className="space-y-4">
-    <CreateUserPanel managers={reportTargets} onCreated={reload} />
+    <CreateUserPanel managers={reportTargets} onCreated={reload} isSuperuser={canGrantAdmin} orgs={orgs} />
     <Panel
       title="Edit User"
       subtitle="Change a user's access level (Employee, Manager, Admin) or choose who each employee or manager reports to."

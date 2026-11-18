@@ -574,7 +574,7 @@ export const usersApi = {
   get: (userId: string) => request<User>(`/users/${userId}`),
   // Superuser only. `password` blank/omitted → the server generates a
   // temporary one and returns it once in `temporary_password`.
-  create: (payload: { email: string; full_name: string; role: "employee" | "manager"; manager_id?: string | null; password?: string; assign_license?: boolean }) =>
+  create: (payload: { email: string; full_name: string; role: "employee" | "manager" | "admin"; manager_id?: string | null; organization_id?: string | null; password?: string; assign_license?: boolean }) =>
     request<UserCreatedOut>("/users", { method: "POST", body: payload }),
   importTemplate: (format: "xlsx" | "csv" = "xlsx") => downloadBlob(`/users/import-template?format=${format}`),
   importXlsx: (file: File) => {

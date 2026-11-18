@@ -149,19 +149,22 @@ const ADMIN_LICENSE: NavEntry = { id: "activation-codes", label: "License & Seat
 const ADMIN_BUY: NavEntry = { id: "pricing", label: "Buy License", icon: TagIcon };
 
 function buildGroups(superuser: boolean): NavGroup[] {
+  // Org setup (and, for the superuser, Product Management) sit right under the Admin Console.
   const groups: NavGroup[] = [
     { items: [SU.console] },
+    { heading: "Org setup", items: [SU.holidays, SU.connectors, SU.notifications, ...(superuser ? [] : [SU.organizations])] },
+  ];
+  if (superuser) {
+    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.features, SU.branding] });
+  }
+  groups.push(
     { heading: "People", items: superuser
         ? [SU.userRole, SU.hierarchy, SU.approvals]
         : [SU.userRole, SU.hierarchy, ADMIN_LICENSE, SU.approvals] },
     { heading: "Project & Work", items: [SU.projectSetup, SU.billCodes, SU.projectRoles, SU.assignment, SU.tasks] },
     { heading: "Financials", items: [SU.billing, SU.invoices, SU.budget, superuser ? SU.license : ADMIN_BUY] },
     { heading: "Insights", items: [SU.insights, SU.utilization, SU.leaveCalendar, SU.documents] },
-    { heading: "Org setup", items: [SU.holidays, SU.connectors, SU.notifications, ...(superuser ? [] : [SU.organizations])] },
-  ];
-  if (superuser) {
-    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.features, SU.branding] });
-  }
+  );
   return groups;
 }
 const superuserGroups: NavGroup[] = buildGroups(true);

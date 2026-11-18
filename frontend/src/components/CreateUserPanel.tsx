@@ -11,6 +11,7 @@ import { Panel, PlusIcon } from "../lib/ui";
 import {
   ApiError,
   usersApi,
+  type OrganizationOut,
   type User,
   type UserImportOut,
 } from "../lib/api";
@@ -33,7 +34,7 @@ function csvCell(v: string | null | undefined) {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export default function CreateUserPanel({ managers, onCreated }: { managers: User[]; onCreated: () => void }) {
+export default function CreateUserPanel({ managers, onCreated, isSuperuser = false, orgs = [] }: { managers: User[]; onCreated: () => void; isSuperuser?: boolean; orgs?: OrganizationOut[] }) {
   const [mode, setMode] = useState<Mode>("single");
 
   return (
@@ -57,16 +58,17 @@ export default function CreateUserPanel({ managers, onCreated }: { managers: Use
       }
     >
       <div className="p-5">
-        {mode === "single" ? <SingleUserForm managers={managers} onCreated={onCreated} /> : <BulkImport onCreated={onCreated} />}
+        {mode === "single" ? <SingleUserForm managers={managers} onCreated={onCreated} isSuperuser={isSuperuser} orgs={orgs} /> : <BulkImport onCreated={onCreated} />}
       </div>
     </Panel>
   );
 }
 
-function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: () => void }) {
+function SingleUserForm({ managers, onCreated, isSuperuser, orgs }: { managers: User[]; onCreated: () => void; isSuperuser: boolean; orgs: OrganizationOut[] }) {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"employee" | "manager">("employee");
+  const [role, setRole] = useState<"employee" | "manager" | "admin">("employee");
+  const [orgId, setOrgId] = useState("");
   const [managerId, setManagerId] = useState("");
   const [password, setPassword] = useState("");
   const [assignLicense, setAssignLicense] = useState(true);
@@ -75,7 +77,8 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
   const [done, setDone] = useState<{ name: string; email: string; tempPassword: string | null; license: { ok: boolean; message: string } | null } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const valid = fullName.trim() && /^\S+@\S+\.\S+$/.test(email.trim()) && !!managerId;
+  const isAdminRole = role === "admin";
+  const valid = fullName.trim() && /^\S+@\S+\.\S+$/.test(email.trim()) && (isAdminRole ? !!orgId : !!managerId);
 
   async function submit() {
     if (!valid) return;
@@ -87,7 +90,8 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
         full_name: fullName.trim(),
         email: email.trim(),
         role,
-        manager_id: managerId,
+        manager_id: isAdminRole ? undefined : managerId,
+        organization_id: isAdminRole ? orgId : undefined,
         password: password || undefined,
         assign_license: assignLicense,
       });
@@ -101,6 +105,7 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
       setEmail("");
       setRole("employee");
       setManagerId("");
+      setOrgId("");
       setPassword("");
       onCreated();
     } catch (e) {
@@ -136,11 +141,26 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
         </div>
         <div>
           <label className={label}>Access level</label>
-          <select value={role} onChange={(e) => setRole(e.target.value as "employee" | "manager")} className={input}>
+          <select value={role} onChange={(e) => setRole(e.target.value as "employee" | "manager" | "admin")} className={input}>
             <option value="employee">Employee</option>
             <option value="manager">Manager</option>
+            {isSuperuser && <option value="admin">Admin</option>}
           </select>
         </div>
+        {isAdminRole && isSuperuser ? (
+        <div>
+          <label className={label}>Organization *</label>
+          <select value={orgId} onChange={(e) => setOrgId(e.target.value)} required aria-required="true" className={input}>
+            <option value="">Select an organization…</option>
+            {orgs.filter((o) => o.is_active !== false).map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+          {orgs.length === 0 && <p className="mt-1 text-[11px] text-warning">Create an organization first.</p>}
+        </div>
+        ) : (
         <div>
           <label className={label}>Reports to *</label>
           <select
@@ -162,6 +182,7 @@ function SingleUserForm({ managers, onCreated }: { managers: User[]; onCreated: 
             <p className="mt-1 text-[11px] text-warning">There is no Manager or Admin to choose from yet.</p>
           )}
         </div>
+        )}
         <div className="sm:col-span-2">
           <label className={label}>Password</label>
           <input

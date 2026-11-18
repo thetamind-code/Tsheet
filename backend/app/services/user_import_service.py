@@ -25,7 +25,7 @@ from app.core.security import hash_password
 from app.db.database import Database
 from app.gateway.errors import AppError, ConflictError, NotFoundError
 from app.models.user import UserCreatedOut, UserImportOut, UserImportRowResult, UserOut
-from app.repositories import user_repo
+from app.repositories import organization_repo, user_repo
 from app.services import org_scope
 
 MAX_IMPORT_ROWS = 500
@@ -104,11 +104,19 @@ def create_user(
     manager_email: Optional[str] = None,
     password: Optional[str] = None,
     actor: Optional[dict] = None,
+    organization_id: Optional[str] = None,
 ) -> UserCreatedOut:
     email = email.strip()
     if user_repo.get_by_email_ci(db, email):
         raise ConflictError("An account with this email already exists.")
-    resolved_manager = _resolve_manager(db, manager_id, manager_email, actor)
+    if role == "admin":
+        # An Admin has no "reports to": they are tied to the one organization they manage.
+        if not organization_id or not organization_repo.get_organization(db, organization_id):
+            raise AppError("Select the organization this Admin will manage.", code="VALIDATION_ERROR", status_code=422)
+        resolved_manager = None
+    else:
+        organization_id = None
+        resolved_manager = _resolve_manager(db, manager_id, manager_email, actor)
     temp_password = None
     if not password:
         password = temp_password = generate_temp_password()
@@ -120,6 +128,7 @@ def create_user(
         hashed_password=hash_password(password),
         auth_provider="local",
         manager_id=resolved_manager,
+        organization_id=organization_id,
     )
     return UserCreatedOut(user=UserOut(**user), temporary_password=temp_password)
 
