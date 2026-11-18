@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
 from app.gateway.errors import register_exception_handlers
 from app.gateway.middleware import RateLimitMiddleware, RequestIDMiddleware, TimingMiddleware
-from app.routers import assignment_router, billing_router, budget_router, connector_router, task_router, invoice_router, delegation_router, speech_router, organization_router, hierarchy_router, auth, bill_code_router, branding, holidays, documents_router, org_settings_router, leaves, feature_router, insights_router, licensing, notification_settings_router, notifications, projects, reports, role_router, timesheets, users
+from app.routers import assignment_router, billing_router, budget_router, connector_router, task_router, invoice_router, delegation_router, speech_router, organization_router, hierarchy_router, session_router, auth, bill_code_router, branding, holidays, documents_router, org_settings_router, leaves, feature_router, insights_router, licensing, notification_settings_router, notifications, projects, reports, role_router, timesheets, users
 
 _leader_lock = None
 
@@ -116,6 +116,7 @@ app.include_router(task_router.router, prefix=API_PREFIX)
 app.include_router(budget_router.router, prefix=API_PREFIX)
 app.include_router(speech_router.router, prefix=API_PREFIX)
 app.include_router(hierarchy_router.router, prefix=API_PREFIX)
+app.include_router(session_router.router, prefix=API_PREFIX)
 app.include_router(organization_router.router, prefix=API_PREFIX)
 app.include_router(branding.router, prefix=API_PREFIX)
 

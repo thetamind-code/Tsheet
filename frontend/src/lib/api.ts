@@ -1402,6 +1402,17 @@ export interface OrganizationOut {
   updated_at: string;
 }
 
+export interface SessionOut {
+  id: string; user_id: string; full_name: string; email: string; role: string; is_active: boolean;
+  organization: string | null; signed_in_at: string; expires_at: string;
+}
+/** Superuser only: live sign-ins and ending them. */
+export const sessionsApi = {
+  list: (q?: string) => request<SessionOut[]>("/sessions", { query: { q: q || undefined } }),
+  end: (id: string) => request<{ message: string }>(`/sessions/${id}`, { method: "DELETE" }),
+  endAllForUser: (userId: string) => request<{ message: string }>(`/sessions/users/${userId}/end`, { method: "POST" }),
+};
+
 export const organizationsApi = {
   // mine = only the organization the signed-in Admin is tied to.
   list: (mine = false) => request<OrganizationOut[]>("/organizations", { query: { mine: mine || undefined } }),

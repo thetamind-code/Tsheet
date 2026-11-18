@@ -48,6 +48,7 @@ type Page =
   | "hierarchy"
   | "organizations"
   | "activation-codes"
+  | "user-sessions"
   | "branding"
   | "holidays"
   | "documents";
@@ -118,6 +119,7 @@ const SU = {
   insights: { id: "reports", label: "AI powered Insights", icon: ChartIcon },
   license: { id: "pricing", label: "Buy License", icon: TagIcon },
   activation: { id: "activation-codes", label: "Product and User Activation", icon: ShieldIcon },
+  sessions: { id: "user-sessions", label: "User Session Management", icon: ShieldIcon },
   features: { id: "feature-management", label: "Feature Management", icon: CheckCircleIcon },
   branding: { id: "branding", label: "Branding", icon: TagIcon },
   holidays: { id: "holidays", label: "Org Settings", icon: CalendarIcon },
@@ -155,7 +157,7 @@ function buildGroups(superuser: boolean): NavGroup[] {
     { heading: "Org setup", items: [SU.holidays, SU.connectors, SU.notifications, ...(superuser ? [] : [SU.organizations])] },
   ];
   if (superuser) {
-    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.features, SU.branding] });
+    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.sessions, SU.features, SU.branding] });
   }
   groups.push(
     { heading: "People", items: superuser
@@ -222,6 +224,7 @@ const pageTitle: Record<Page, string> = {
   hierarchy: "User Hierarchy",
   organizations: "Organizations",
   "activation-codes": "License & Seats",
+  "user-sessions": "User Session Management",
   branding: "Branding",
   holidays: "Org Settings",
   documents: "AI powered Search",
