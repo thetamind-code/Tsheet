@@ -318,6 +318,14 @@ export class ApiError extends Error {
 
 // --------------------------------------------------------- Core request ---
 
+/** Fired when the server ends this browser's session (refresh refused): the app returns to the sign-in screen. */
+export const SIGNED_OUT_EVENT = "tsheet:signed-out";
+function endLocalSession() {
+  const hadSession = !!tokenStore.getAccess();
+  tokenStore.clear();
+  if (hadSession) window.dispatchEvent(new CustomEvent(SIGNED_OUT_EVENT, { detail: "Your session was ended. Please sign in again." }));
+}
+
 let refreshPromise: Promise<boolean> | null = null;
 
 async function doRefresh(): Promise<boolean> {
@@ -385,7 +393,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     if (!refreshPromise) refreshPromise = doRefresh().finally(() => (refreshPromise = null));
     const ok = await refreshPromise;
     if (ok) return request<T>(path, { ...options, _retried: true });
-    tokenStore.clear();
+    endLocalSession();
   }
 
   const data = await res.json().catch(() => ({}));
@@ -402,6 +410,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
 export interface BrandingOut {
   logo_url: string | null;
+  /** "Powered by" logo in the landing-page footer; null = none set. */
+  company_logo_url?: string | null;
 }
 
 /** Multipart upload doesn't go through request() above — that helper always
@@ -420,7 +430,7 @@ async function uploadFile<T>(path: string, form: FormData, _retried = false): Pr
     if (!refreshPromise) refreshPromise = doRefresh().finally(() => (refreshPromise = null));
     const ok = await refreshPromise;
     if (ok) return uploadFile<T>(path, form, true);
-    tokenStore.clear();
+    endLocalSession();
   }
 
   const data = await res.json().catch(() => ({}));
@@ -434,7 +444,7 @@ async function uploadFile<T>(path: string, form: FormData, _retried = false): Pr
 export const brandingApi = {
   /** Public — no auth needed; called before sign-in too (login/forgot/reset
    *  screens all show the org's current logo). */
-  get: () => request<BrandingOut>("/branding", { skipAuth: true }),
+  get: () => request<BrandingOut>("/branding", { skipAuth: true, query: { t: Date.now() } }), // t: never serve a cached copy
 
   /** Superuser only (enforced server-side) — replaces the current logo. */
   uploadLogo: (file: File) => {
@@ -445,6 +455,14 @@ export const brandingApi = {
 
   /** Superuser only — clears any custom logo, reverting to the bundled default. */
   resetLogo: () => request<BrandingOut>("/branding/logo", { method: "DELETE" }),
+
+  /** Superuser only — the company logo shown as "Powered by" in the landing-page footer. */
+  uploadCompanyLogo: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return uploadFile<BrandingOut>("/branding/company-logo", form);
+  },
+  resetCompanyLogo: () => request<BrandingOut>("/branding/company-logo", { method: "DELETE" }),
 };
 
 // ------------------------------------------------------------- Auth API ---
@@ -479,6 +497,10 @@ export const authApi = {
       body: { token, new_password },
       skipAuth: true,
     }),
+
+  /** Idle timeout (minutes) the organization sets in Org Settings, null = none. Also tells the app early when this
+   *  session was ended by the superuser (the 401 signs the browser out). */
+  sessionPolicy: () => request<{ idle_timeout_minutes: number | null }>("/auth/session-policy"),
 
   logout: async () => {
     const refresh_token = tokenStore.getRefresh();
@@ -533,7 +555,7 @@ async function downloadBlob(path: string, _retried = false): Promise<Blob> {
     if (!refreshPromise) refreshPromise = doRefresh().finally(() => (refreshPromise = null));
     const ok = await refreshPromise;
     if (ok) return downloadBlob(path, true);
-    tokenStore.clear();
+    endLocalSession();
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -552,7 +574,7 @@ async function postForBlob(path: string, body: unknown, _retried = false): Promi
     if (!refreshPromise) refreshPromise = doRefresh().finally(() => (refreshPromise = null));
     const ok = await refreshPromise;
     if (ok) return postForBlob(path, body, true);
-    tokenStore.clear();
+    endLocalSession();
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -1279,6 +1301,7 @@ export interface InvoiceSummary {
   invoice_number: string;
   project_id: string;
   project_name: string;
+  project_code?: string | null;
   bill_to_name: string;
   issue_date: string;
   due_date: string;
@@ -1834,7 +1857,7 @@ export const projectUtilizationApi = {
 // ------------------------------------------------------------ National holidays ---
 export interface HolidayOut { id: string; date: string; name: string }
 export interface OrgSettings {
-  organization_id: string; organization_name: string; country: string | null; currency: string | null;
+  organization_id: string; organization_name: string; country: string | null; currency: string | null; idle_timeout_minutes: number | null;
   countries: string[]; currencies: string[]; year: number; holidays: HolidayOut[];
 }
 export interface HolidayImportRow { row: number; date: string | null; name: string | null; status: "new" | "update" | "error"; error: string | null }
@@ -1861,8 +1884,11 @@ export interface FxRate {
 
 export const orgSettingsApi = {
   get: (orgId: string, year: number) => request<OrgSettings>(`/org-settings/${orgId}`, { query: { year } }),
-  save: (orgId: string, country: string | null, currency: string | null) =>
-    request<{ country: string | null; currency: string | null }>(`/org-settings/${orgId}`, { method: "PUT", body: { country, currency } }),
+  save: (orgId: string, country: string | null, currency: string | null, idleTimeoutMinutes?: number | null) =>
+    request<{ country: string | null; currency: string | null; idle_timeout_minutes: number | null }>(`/org-settings/${orgId}`, {
+      method: "PUT",
+      body: { country, currency, ...(idleTimeoutMinutes === undefined ? {} : { idle_timeout_minutes: idleTimeoutMinutes ?? 0 }) },
+    }),
   loadYear: (orgId: string, year: number) => request<{ added: number }>(`/org-settings/${orgId}/holidays/load`, { method: "POST", body: { year } }),
   addHoliday: (orgId: string, date: string, name: string) => request<HolidayOut>(`/org-settings/${orgId}/holidays`, { method: "POST", body: { date, name } }),
   editHoliday: (orgId: string, id: string, fields: { date?: string; name?: string }) =>

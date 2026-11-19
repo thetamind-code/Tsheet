@@ -1,6 +1,6 @@
 // User Session Management (superuser only). Lists every live sign-in (one row per device / browser) and lets the
-// superuser end one session, or sign a person out everywhere. Ending a session stops that device from renewing
-// its access; a token it already holds keeps working until it expires (a few minutes), so it is not instant.
+// superuser end one session, or sign a person out everywhere. The ended browser is signed out on its next request
+// (its app checks every ~15 seconds, so in practice within a few seconds).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Panel } from "../lib/ui";
 import { ApiError, sessionsApi, type SessionOut } from "../lib/api";
@@ -62,7 +62,7 @@ export default function UserSessionsPage({ currentUserId }: { currentUserId: str
     <div className="max-w-6xl space-y-4">
       <Panel
         title="Active sessions"
-        subtitle={`${rows?.length ?? 0} session${(rows?.length ?? 0) === 1 ? "" : "s"} across ${people} ${people === 1 ? "person" : "people"}. Ending a session signs that device out once its current access token expires (a few minutes).`}
+        subtitle={`${rows?.length ?? 0} session${(rows?.length ?? 0) === 1 ? "" : "s"} across ${people} ${people === 1 ? "person" : "people"}. Ending a session signs that browser out within seconds.`}
         right={
           <div className="flex items-center gap-2">
             {updated && <span className="text-[11px] text-ink-faint">Updated {updated.toLocaleTimeString()}</span>}

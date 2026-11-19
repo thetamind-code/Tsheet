@@ -13,7 +13,7 @@ def list_projects(db: Database, *, manager_id: Optional[str], organization_id: O
     query = """
         SELECT p.id AS project_id, p.name AS project_name, p.client_name, p.status, u.full_name AS manager_name,
                COALESCE(s.billing_model, 'time_material') AS billing_model, s.fixed_price, s.budgeted_cost,
-               COALESCE(s.currency, os.currency, 'INR') AS currency
+               COALESCE(os.currency, 'INR') AS currency
         FROM projects p
         LEFT JOIN users u ON u.id = p.manager_id
         LEFT JOIN project_billing_settings s ON s.project_id = p.id
@@ -33,15 +33,18 @@ def list_projects(db: Database, *, manager_id: Optional[str], organization_id: O
     return db.fetch_all(query, params)
 
 
-def get_settings(db: Database, project_id: str) -> dict:
-    row = db.fetch_one("SELECT * FROM project_billing_settings WHERE project_id = ?", (project_id,))
-    if row:
-        return row
-    org = db.fetch_one(  # no billing settings yet: the organization's default currency applies
+def org_currency(db: Database, project_id: str) -> str:
+    """Billing and invoices are always in the currency set in Org Settings for the project's organization (INR until set)."""
+    org = db.fetch_one(
         "SELECT os.currency AS currency FROM projects p JOIN organization_settings os ON os.organization_id = p.organization_id "
         "WHERE p.id = ?", (project_id,))
-    return {"project_id": project_id, "billing_model": "time_material", "fixed_price": None, "budgeted_cost": None,
-            "currency": (org or {}).get("currency") or "INR"}
+    return (org or {}).get("currency") or "INR"
+
+
+def get_settings(db: Database, project_id: str) -> dict:
+    row = db.fetch_one("SELECT * FROM project_billing_settings WHERE project_id = ?", (project_id,))
+    base = row or {"project_id": project_id, "billing_model": "time_material", "fixed_price": None, "budgeted_cost": None}
+    return {**base, "currency": org_currency(db, project_id)}  # a project-level currency is no longer used
 
 
 def save_settings(db: Database, project_id: str, model: str, fixed_price: Optional[float],

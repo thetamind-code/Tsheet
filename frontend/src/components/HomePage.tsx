@@ -9,19 +9,9 @@
 // to point this page at real captures of the app later.
 import { useState } from "react";
 import { CheckCircleIcon, ChartIcon, ClockIcon, ShieldIcon } from "../lib/ui";
-import {
-  HOMEPAGE_CONTACT_EMAIL,
-  HOMEPAGE_LOGO_ALT,
-  HOMEPAGE_LOGO_SRC,
-  HOMEPAGE_SCREENSHOTS,
-} from "../lib/homepageConfig";
-
-/** The Home page's own logo — separate from the app's org-wide branding
- * logo (see homepageConfig.ts for why), sized by a className rather than
- * the Logo component's height prop since it's a plain <img>. */
-function HomeLogo({ className }: { className: string }) {
-  return <img src={HOMEPAGE_LOGO_SRC} alt={HOMEPAGE_LOGO_ALT} className={`${className} w-auto`} />;
-}
+import { HOMEPAGE_CONTACT_EMAIL, HOMEPAGE_SCREENSHOTS } from "../lib/homepageConfig";
+import { Logo } from "../lib/branding";
+import { useCompanyLogo } from "../lib/useCompanyLogo";
 
 interface HomePageProps {
   /** Both the nav bar and every "Try for free" CTA on the page land here —
@@ -114,15 +104,17 @@ function ScreenshotFrame({ src, alt, frame = "browser" }: { src: string; alt: st
 }
 
 export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
+  const companyLogoSrc = useCompanyLogo();
   const [activeShot, setActiveShot] = useState(0);
   const current = HOMEPAGE_SCREENSHOTS[activeShot];
 
   return (
-    <div className="min-h-screen bg-paper">
+    <div className="min-h-screen bg-paper [&_button]:cursor-pointer [&_button:disabled]:cursor-not-allowed">
       {/* Nav */}
       <header className="sticky top-0 z-30 bg-paper/90 backdrop-blur border-b border-line">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <HomeLogo className="h-9" />
+          {/* The App Logo from Branding */}
+          <Logo height={36} />
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-ink-soft">
             <a href="#features" className="hover:text-ink transition-colors">Features</a>
             <a href="#how-it-works" className="hover:text-ink transition-colors">How it works</a>
@@ -263,7 +255,14 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
       {/* Footer */}
       <footer className="border-t border-line">
         <div className="max-w-6xl mx-auto px-6 py-8 flex flex-wrap items-center justify-between gap-4">
-          <HomeLogo className="h-6" />
+          {companyLogoSrc ? (
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs text-ink-faint">Powered by</span>
+              <img src={companyLogoSrc} alt="Company logo" className="h-6 w-auto" />
+            </div>
+          ) : (
+            <span />
+          )}
           <p className="text-xs text-ink-faint">
             © {new Date().getFullYear()} Tsheet. Questions?{" "}
             <a href={`mailto:${HOMEPAGE_CONTACT_EMAIL}`} className="underline hover:text-ink-soft">

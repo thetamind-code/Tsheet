@@ -22,7 +22,6 @@ const STATUS_STYLE: Record<string, string> = {
   ready: "bg-primary-soft text-primary",
   invoiced: "bg-success-bg text-success",
 };
-const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "AUD"];
 
 function prevMonth() {
   const now = new Date();
@@ -188,10 +187,10 @@ function SetupRow({ project, onSaved }: { project: BillingProject; onSaved: () =
   const [model, setModel] = useState<BillingModel>(project.billing_model);
   const [price, setPrice] = useState(project.fixed_price == null ? "" : String(project.fixed_price));
   const [budget, setBudget] = useState(project.budgeted_cost == null ? "" : String(project.budgeted_cost));
-  const [currency, setCurrency] = useState(project.currency);
+  const currency = project.currency; // fixed: the currency set in Org Settings
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const dirty = model !== project.billing_model || currency !== project.currency || (model === "fixed_price" && (Number(price) !== (project.fixed_price ?? 0) || (budget === "" ? null : Number(budget)) !== project.budgeted_cost));
+  const dirty = model !== project.billing_model || (model === "fixed_price" && (Number(price) !== (project.fixed_price ?? 0) || (budget === "" ? null : Number(budget)) !== project.budgeted_cost));
 
   async function save() {
     setBusy(true);
@@ -227,9 +226,9 @@ function SetupRow({ project, onSaved }: { project: BillingProject; onSaved: () =
         type="number" min={0} step="any" value={budget} onChange={(e) => setBudget(e.target.value)}
         disabled={model !== "fixed_price"} placeholder={model === "fixed_price" ? "Budgeted cost" : "—"} className={inputCls} aria-label="Budgeted cost"
       />
-      <select value={currency} onChange={(e) => setCurrency(e.target.value)} className={inputCls} aria-label="Currency">
-        {[...new Set([currency, ...CURRENCIES])].map((c) => <option key={c}>{c}</option>)}
-      </select>
+      <div className={`${inputCls} flex items-center bg-paper text-ink-soft cursor-not-allowed`} title="Set in Org Settings" aria-label="Currency (set in Org Settings)">
+        {currency}
+      </div>
       <div className="flex items-center gap-3">
         <button onClick={save} disabled={!dirty || busy || (model === "fixed_price" && !(Number(price) > 0))} className={btnGhost}>
           {busy ? "Saving…" : "Save"}

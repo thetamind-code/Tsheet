@@ -94,7 +94,7 @@ def save_settings(db: Database, user: dict, project_id: str, payload: BillingSet
     billing_repo.save_settings(
         db, project_id, payload.billing_model,
         payload.fixed_price if payload.billing_model == "fixed_price" else None,
-        payload.budgeted_cost if payload.billing_model == "fixed_price" else None, payload.currency.upper(),
+        payload.budgeted_cost if payload.billing_model == "fixed_price" else None, billing_repo.org_currency(db, project_id),
     )
     db.commit()
     return next(p for p in list_projects(db, user) if p.project_id == project_id)
@@ -157,6 +157,10 @@ def _refresh_effort(db: Database, run: dict) -> RunWarnings:
     lines, warnings = compute_effort(db, run["project_id"], start, end)
     if run["status"] != "draft":
         return warnings
+    org_cur = billing_repo.org_currency(db, run["project_id"])
+    if run.get("currency") != org_cur:  # Org Settings currency changed since this draft was made
+        billing_repo.update_run(db, run["id"], {"currency": org_cur})
+        db.commit()
     current = [
         (l["user_id"], l["bill_code"], _f(l["hours"]), _f(l["rate"]))
         for l in billing_repo.list_lines(db, run["id"]) if l["kind"] == "effort"

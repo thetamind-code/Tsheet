@@ -7,11 +7,16 @@ until real values are supplied — see .env.example. The redirect/callback
 plumbing is fully wired so dropping in real credentials is all that's
 needed to go live.
 """
+import json
 import logging
+import secrets
+import time
 from datetime import datetime, timezone
+from typing import Optional
 from urllib.parse import urlencode
 
 import httpx
+from jose import JWTError, jwt as jose_jwt
 
 from app.core.config import settings
 from app.core.password_policy import validate_password_strength
@@ -22,6 +27,7 @@ from app.core.security import (
     hash_opaque_token,
     hash_password,
     hash_refresh_token,
+    new_uuid,
     password_reset_token_expiry,
     refresh_token_expiry,
     verify_password,
@@ -45,6 +51,11 @@ MICROSOFT_AUTH_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/aut
 MICROSOFT_TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 MICROSOFT_USERINFO_URL = "https://graph.microsoft.com/oidc/userinfo"
 
+APPLE_AUTH_URL = "https://appleid.apple.com/auth/authorize"
+APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token"
+APPLE_KEYS_URL = "https://appleid.apple.com/auth/keys"
+APPLE_ISSUER = "https://appleid.apple.com"
+
 
 def _require_license_seat(db: Database, user: dict) -> None:
     """Real access-control gate, not cosmetic: managers and employees need an
@@ -64,7 +75,7 @@ def _require_license_seat(db: Database, user: dict) -> None:
         )
 
 
-def _issue_token_pair(db: Database, user: dict, *, require_seat: bool = True) -> TokenPair:
+def _issue_token_pair(db: Database, user: dict, *, require_seat: bool = True, session_id: Optional[str] = None) -> TokenPair:
     # `require_seat=False` is for brand-new registrations only (see
     # register() below) — a request handler commits or rolls back its
     # whole transaction as one unit (app/db/database.py:get_db), so
@@ -76,13 +87,15 @@ def _issue_token_pair(db: Database, user: dict, *, require_seat: bool = True) ->
         raise UnauthorizedError("This account has been disabled. Contact your administrator.")
     if require_seat:
         _require_license_seat(db, user)
-    access_token = create_access_token(user["id"], user["role"])
+    session_id = session_id or new_uuid()  # a fresh sign-in; a refresh keeps the one it came from
+    access_token = create_access_token(user["id"], user["role"], session_id)
     refresh_token = generate_refresh_token()
     auth_repo.store_refresh_token(
         db,
         user_id=user["id"],
         token_hash=hash_refresh_token(refresh_token),
         expires_at=refresh_token_expiry(),
+        session_id=session_id,
     )
     return TokenPair(
         access_token=access_token,
@@ -138,7 +151,7 @@ def refresh(db: Database, *, refresh_token: str) -> TokenPair:
 
     # Rotate: revoke the old token, issue a brand-new pair.
     auth_repo.revoke_refresh_token(db, token_hash)
-    return _issue_token_pair(db, user)
+    return _issue_token_pair(db, user, session_id=stored.get("session_id") or stored["id"])
 
 
 def logout(db: Database, *, refresh_token: str) -> None:
@@ -438,5 +451,120 @@ async def microsoft_login(db: Database, *, code: str) -> TokenPair:
         provider_user_id=profile["sub"],
         email=profile.get("email") or profile.get("preferred_username"),
         full_name=profile.get("name", profile.get("email", "Microsoft User")),
+    )
+    return _issue_token_pair(db, user, require_seat=not created)
+
+
+# ------------------------------- Sign in with Apple -------------------------------
+#
+# Differences from Google/Microsoft worth knowing:
+#  * Apple POSTs the result back (response_mode=form_post, required when asking for name/email), so the callback is a
+#    POST route, and it must answer with a 303 so the browser follows up with a GET to the SPA.
+#  * The client secret is not a fixed string: it is a short-lived JWT we sign (ES256) with the .p8 key from Apple.
+#  * The person's name is only sent the very first time they authorise the app (in the form field `user`).
+#  * The email may be a private-relay address (xxxx@privaterelay.appleid.com); that is fine, it is still verified.
+
+_apple_keys_cache: dict = {"keys": None, "at": 0.0}
+
+
+def apple_configured() -> bool:
+    return bool(settings.APPLE_CLIENT_ID and settings.APPLE_TEAM_ID and settings.APPLE_KEY_ID and settings.APPLE_PRIVATE_KEY)
+
+
+def _apple_private_key() -> str:
+    # .env files can't hold a multi-line value, so the key is stored on one line with literal "\n" between lines.
+    return settings.APPLE_PRIVATE_KEY.strip().strip('"').replace("\\n", "\n")
+
+
+def _apple_client_secret() -> str:
+    now = int(time.time())
+    claims = {"iss": settings.APPLE_TEAM_ID, "iat": now, "exp": now + 300, "aud": APPLE_ISSUER, "sub": settings.APPLE_CLIENT_ID}
+    return jose_jwt.encode(claims, _apple_private_key(), algorithm="ES256", headers={"kid": settings.APPLE_KEY_ID})
+
+
+def _apple_state() -> str:
+    """A signed, 10-minute state value: the callback only accepts a state we issued."""
+    claims = {"typ": "apple_state", "jti": secrets.token_urlsafe(8), "exp": int(time.time()) + 600}
+    return jose_jwt.encode(claims, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def apple_authorize_url() -> str:
+    params = httpx.QueryParams(
+        {
+            "client_id": settings.APPLE_CLIENT_ID,
+            "redirect_uri": settings.APPLE_REDIRECT_URI,
+            "response_type": "code",
+            "response_mode": "form_post",
+            "scope": "name email",
+            "state": _apple_state(),
+        }
+    )
+    return f"{APPLE_AUTH_URL}?{params}"
+
+
+async def _apple_public_keys(client: httpx.AsyncClient) -> dict:
+    if _apple_keys_cache["keys"] and time.time() - _apple_keys_cache["at"] < 3600:
+        return _apple_keys_cache["keys"]
+    resp = await client.get(APPLE_KEYS_URL)
+    if resp.status_code != 200:
+        raise UnauthorizedError("Apple sign-in failed: could not fetch Apple's signing keys.")
+    _apple_keys_cache.update(keys=resp.json(), at=time.time())
+    return _apple_keys_cache["keys"]
+
+
+async def apple_login(db: Database, *, code: str, state: str, user_json: str = "") -> TokenPair:
+    # 1) the state must be one we issued recently
+    try:
+        st = jose_jwt.decode(state, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        if st.get("typ") != "apple_state":
+            raise JWTError("wrong type")
+    except JWTError:
+        raise UnauthorizedError("Apple sign-in failed: the sign-in session expired. Please try again.")
+
+    # 2) exchange the code (server to server) for the ID token
+    async with httpx.AsyncClient(timeout=10) as client:
+        token_resp = await client.post(
+            APPLE_TOKEN_URL,
+            data={
+                "client_id": settings.APPLE_CLIENT_ID,
+                "client_secret": _apple_client_secret(),
+                "code": code,
+                "grant_type": "authorization_code",
+                "redirect_uri": settings.APPLE_REDIRECT_URI,
+            },
+        )
+        if token_resp.status_code != 200:
+            raise UnauthorizedError("Apple sign-in failed: could not exchange authorization code.")
+        id_token = token_resp.json().get("id_token")
+        if not id_token:
+            raise UnauthorizedError("Apple sign-in failed: no identity returned.")
+        keys = await _apple_public_keys(client)
+
+    # 3) verify the ID token: signature (Apple's keys), issuer, audience (our Services ID), expiry
+    try:
+        claims = jose_jwt.decode(id_token, keys, algorithms=["RS256"], audience=settings.APPLE_CLIENT_ID, issuer=APPLE_ISSUER)
+    except JWTError:
+        raise UnauthorizedError("Apple sign-in failed: invalid identity token.")
+    sub, email = claims.get("sub"), (claims.get("email") or "").strip()
+    if not sub:
+        raise UnauthorizedError("Apple sign-in failed: incomplete profile.")
+    linked = auth_repo.get_oauth_account(db, "apple", sub)
+    if not linked:
+        if not email:
+            raise UnauthorizedError("Apple sign-in failed: Apple didn't share an email address.")
+        if claims.get("email_verified") not in ("true", True):
+            raise UnauthorizedError("Apple sign-in failed: email is not verified.")
+
+    # 4) name: only present on the first authorisation
+    name = ""
+    if user_json:
+        try:
+            n = (json.loads(user_json) or {}).get("name") or {}
+            name = f"{n.get('firstName', '')} {n.get('lastName', '')}".strip()
+        except (ValueError, AttributeError):
+            name = ""
+
+    user, created = _find_or_create_oauth_user(
+        db, provider="apple", provider_user_id=sub, email=email, full_name=name or email.split("@")[0] or "Apple user",
     )
     return _issue_token_pair(db, user, require_seat=not created)

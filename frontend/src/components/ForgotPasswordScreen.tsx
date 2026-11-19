@@ -5,6 +5,7 @@ import { authApi, ApiError } from "../lib/api";
 
 interface ForgotPasswordScreenProps {
   onBackToLogin: () => void;
+  onHome?: () => void;
 }
 
 /**
@@ -14,7 +15,7 @@ interface ForgotPasswordScreenProps {
  * app/services/auth_service.py's request_password_reset docstring) so this
  * screen can't be used to probe which emails have accounts.
  */
-export default function ForgotPasswordScreen({ onBackToLogin }: ForgotPasswordScreenProps) {
+export default function ForgotPasswordScreen({ onBackToLogin, onHome }: ForgotPasswordScreenProps) {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +42,7 @@ export default function ForgotPasswordScreen({ onBackToLogin }: ForgotPasswordSc
     <div className="min-h-screen flex items-center justify-center bg-paper p-8">
       <div className="w-full max-w-[400px]">
         <div className="flex justify-center mb-8">
-          <Logo height={40} />
+          <button type="button" onClick={onHome} title="Back to the home page" aria-label="Back to the home page" className="cursor-pointer rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"><Logo height={40} /></button>
         </div>
 
         <div className="bg-surface border border-line rounded-lg p-8">

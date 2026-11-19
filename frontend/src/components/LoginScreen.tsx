@@ -6,6 +6,8 @@ import { authApi, tokenStore, oauthStartUrl, ApiError, type User } from "../lib/
 interface LoginScreenProps {
   onLogin: (user: User) => void;
   onForgotPassword: () => void;
+  /** Clicking the logo returns to the landing page. */
+  onHome?: () => void;
   /** Set by App.tsx when a Google/Microsoft redirect comes back with an error. */
   initialError?: string | null;
 }
@@ -16,7 +18,7 @@ const features = [
   "Real-time status for every timesheet",
 ];
 
-export default function LoginScreen({ onLogin, onForgotPassword, initialError }: LoginScreenProps) {
+export default function LoginScreen({ onLogin, onForgotPassword, onHome, initialError }: LoginScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -72,10 +74,10 @@ export default function LoginScreen({ onLogin, onForgotPassword, initialError }:
         />
         <div className="relative z-10">
           <div className="mb-16">
-            <Logo height={55} chip={false} />
+            <button type="button" onClick={onHome} title="Back to the home page" aria-label="Back to the home page" className="cursor-pointer rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"><Logo height={55} chip={false} /></button>
           </div>
           <h1 className="text-4xl font-semibold text-sidebar-fg leading-tight mb-4 max-w-md">
-            Tsheet - Unlock More Value.
+            iPM — Add More Synergy. Unlock More Value.
           </h1>
           <p className="text-sidebar-fg-muted text-base leading-relaxed max-w-sm">
             Log hours, route approvals, and see where every hour on a project
@@ -99,7 +101,7 @@ export default function LoginScreen({ onLogin, onForgotPassword, initialError }:
       <div className="flex-1 flex items-center justify-center p-8">
         <div className="w-full max-w-[400px]">
           <div className="mb-8 lg:hidden">
-            <Logo height={44} />
+            <button type="button" onClick={onHome} title="Back to the home page" aria-label="Back to the home page" className="cursor-pointer rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"><Logo height={44} /></button>
           </div>
 
           <div className="bg-surface border border-line rounded-lg p-8">

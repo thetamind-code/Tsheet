@@ -62,7 +62,7 @@ def _row_for(db: Database, user: dict, invoice_id: str) -> dict:
 
 def _summary(row: dict) -> InvoiceSummary:
     return InvoiceSummary(
-        id=row["id"], invoice_number=row["invoice_number"], project_id=row["project_id"], project_name=row["project_name"],
+        id=row["id"], invoice_number=row["invoice_number"], project_id=row["project_id"], project_name=row["project_name"], project_code=row.get("project_code"),
         bill_to_name=row["bill_to_name"], issue_date=_d(row["issue_date"]), due_date=_d(row["due_date"]),
         currency=row["currency"], status=row["status"],
         overdue=row["status"] == "issued" and _d(row["due_date"]) < date.today(),
@@ -74,7 +74,7 @@ def _detail(db: Database, row: dict) -> InvoiceDetail:
     return InvoiceDetail(
         **_summary(row).model_dump(),
         run_id=row["run_id"], period_start=_d(row["period_start"]), period_end=_d(row["period_end"]),
-        billing_model=row["billing_model"], issuer_name=row["issuer_name"], bill_to_address=row["bill_to_address"],
+        billing_model=row["billing_model"], issuer_name=row.get("organization_name") or row["issuer_name"], bill_to_address=row["bill_to_address"],
         tax_pct=_f(row["tax_pct"]), subtotal=_r2(_f(row["subtotal"])), tax_amount=_r2(_f(row["tax_amount"])),
         notes=row["notes"],
         items=[
@@ -190,7 +190,7 @@ def _sections(d: InvoiceDetail) -> list[tuple[str, list]]:
 
 def _head_rows(d: InvoiceDetail) -> list[list]:
     return [["Invoice", d.invoice_number], ["Status", d.status.capitalize()], ["From", d.issuer_name or ""],
-            ["Bill to", d.bill_to_name], ["Address", d.bill_to_address or ""], ["Project", d.project_name],
+            ["Bill to", d.bill_to_name], ["Address", d.bill_to_address or ""], ["Project code", d.project_code or ""], ["Project", d.project_name],
             ["Billing period", f"{d.period_start.isoformat()} to {d.period_end.isoformat()}"],
             ["Issue date", d.issue_date.isoformat()], ["Due date", d.due_date.isoformat()], ["Currency", d.currency]]
 

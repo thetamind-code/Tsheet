@@ -43,7 +43,7 @@ def _org(db: Database, org_id: str) -> dict:
 
 
 def _settings(db: Database, org_id: str) -> dict:
-    return db.fetch_one("SELECT country_code, currency FROM organization_settings WHERE organization_id = ?", (org_id,)) or {}
+    return db.fetch_one("SELECT country_code, currency, idle_timeout_minutes FROM organization_settings WHERE organization_id = ?", (org_id,)) or {}
 
 
 def _holidays(db: Database, org_id: str, year: int) -> list[dict]:
@@ -65,13 +65,15 @@ def get_settings(org_id: str, year: int = Query(default_factory=lambda: date.tod
     org = _org(db, org_id)
     st = _settings(db, org_id)
     return {"organization_id": org["id"], "organization_name": org["name"], "country": st.get("country_code"),
-            "currency": st.get("currency"), "countries": supported_countries(), "currencies": CURRENCIES,
+            "currency": st.get("currency"), "idle_timeout_minutes": st.get("idle_timeout_minutes"), "countries": supported_countries(), "currencies": CURRENCIES,
             "year": year, "holidays": _holidays(db, org_id, year)}
 
 
 class SettingsIn(BaseModel):
     country: Optional[str] = Field(default=None, max_length=2)
     currency: Optional[str] = Field(default=None, max_length=3)
+    # Minutes of inactivity before the organization's people are signed out; empty / 0 = never.
+    idle_timeout_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
 
 
 @router.put("/{org_id}")
@@ -84,15 +86,22 @@ def save_settings(org_id: str, body: SettingsIn, db: Database = Depends(get_db))
         raise ConflictError("That country isn't supported.")
     if currency and not (len(currency) == 3 and currency.isalpha()):
         raise ConflictError("Currency must be a 3-letter code such as INR or USD.")
-    now = utcnow_iso()
-    if db.fetch_one("SELECT 1 AS x FROM organization_settings WHERE organization_id = ?", (org_id,)):
-        db.execute_write("UPDATE organization_settings SET country_code = ?, currency = ?, updated_at = ? WHERE organization_id = ?",
-                         (country, currency, now, org_id))
+    existing = db.fetch_one("SELECT idle_timeout_minutes FROM organization_settings WHERE organization_id = ?", (org_id,))
+    if "idle_timeout_minutes" in body.model_fields_set:
+        idle = body.idle_timeout_minutes or None
+        if idle is not None and idle < 5:
+            raise ConflictError("The idle timeout must be at least 5 minutes (or empty for no timeout).")
     else:
-        db.execute_write("INSERT INTO organization_settings (organization_id, country_code, currency, updated_at) VALUES (?, ?, ?, ?)",
-                         (org_id, country, currency, now))
+        idle = (existing or {}).get("idle_timeout_minutes")  # not sent: keep what is saved
+    now = utcnow_iso()
+    if existing is not None:
+        db.execute_write("UPDATE organization_settings SET country_code = ?, currency = ?, idle_timeout_minutes = ?, updated_at = ? WHERE organization_id = ?",
+                         (country, currency, idle, now, org_id))
+    else:
+        db.execute_write("INSERT INTO organization_settings (organization_id, country_code, currency, idle_timeout_minutes, updated_at) VALUES (?, ?, ?, ?, ?)",
+                         (org_id, country, currency, idle, now))
     db.commit()
-    return {"country": country, "currency": currency}
+    return {"country": country, "currency": currency, "idle_timeout_minutes": idle}
 
 
 class LoadIn(BaseModel):

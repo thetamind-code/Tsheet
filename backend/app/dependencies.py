@@ -6,7 +6,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.core.security import decode_access_token
 from app.db.database import Database, get_db
 from app.gateway.errors import FeatureDisabledError, ForbiddenError, UnauthorizedError
-from app.repositories import user_repo
+from app.repositories import auth_repo, user_repo
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -26,6 +26,11 @@ def get_current_user(
     user = user_repo.get_by_id(db, payload["sub"])
     if user is None:
         raise UnauthorizedError("Account no longer exists.")
+    # Tokens carry the id of the sign-in they came from; once that session is ended (User Session Management,
+    # logout, password reset) they stop working at once instead of at their own expiry.
+    sid = payload.get("sid")
+    if sid and not auth_repo.session_is_live(db, sid):
+        raise UnauthorizedError("Your session was ended. Please sign in again.")
     if not user.get("is_active", 1):
         raise UnauthorizedError("This account has been disabled. Contact your administrator.")
     # The mobile app identifies itself with `X-Client: mobile`; it is only let in when the

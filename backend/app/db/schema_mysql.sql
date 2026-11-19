@@ -141,9 +141,11 @@ CREATE TABLE refresh_tokens (
     expires_at          DATETIME(6)  NOT NULL,
     revoked             TINYINT(1)   NOT NULL DEFAULT 0,
     created_at          DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    session_id          CHAR(36)     NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_refresh_token_hash (token_hash),
     KEY idx_refresh_tokens_user_id (user_id),
+    KEY idx_refresh_tokens_session_id (session_id),
     CONSTRAINT fk_refresh_user
         FOREIGN KEY (user_id) REFERENCES users (id)
         ON DELETE CASCADE ON UPDATE CASCADE
@@ -814,6 +816,7 @@ CREATE TABLE organization_settings (
     organization_id     CHAR(36)     NOT NULL,
     country_code        VARCHAR(8)   NULL,
     currency            VARCHAR(8)   NULL,
+    idle_timeout_minutes INT         NULL,
     updated_at          DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (organization_id),
     CONSTRAINT fk_org_settings_org FOREIGN KEY (organization_id) REFERENCES organizations (id) ON DELETE CASCADE ON UPDATE CASCADE

@@ -32,6 +32,7 @@ class InvoiceSummary(BaseModel):
     invoice_number: str
     project_id: str
     project_name: str
+    project_code: Optional[str] = None
     bill_to_name: str
     issue_date: date
     due_date: date

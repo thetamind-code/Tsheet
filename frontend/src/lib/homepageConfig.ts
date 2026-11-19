@@ -49,7 +49,7 @@ export const HOMEPAGE_LOGO_ALT = "ThetaMind";
 // alongside the screenshot config since both are "marketing page content"
 // a superuser might want to change without touching HomePage.tsx itself —
 // edit this one line and rebuild.
-export const HOMEPAGE_CONTACT_EMAIL = "sales@Thetamind.com";
+export const HOMEPAGE_CONTACT_EMAIL = "sales@thetamindlabs.com";
 
 export const HOMEPAGE_SCREENSHOTS: HomepageScreenshot[] = [
   {

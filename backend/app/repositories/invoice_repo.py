@@ -6,9 +6,11 @@ from app.core.security import new_uuid, utcnow_iso
 from app.db.database import Database
 
 _SELECT = """
-    SELECT i.*, p.manager_id AS project_manager_id, r.period_start, r.period_end, r.billing_model
+    SELECT i.*, p.manager_id AS project_manager_id, p.project_code AS project_code, o.name AS organization_name,
+           r.period_start, r.period_end, r.billing_model
     FROM invoices i
     JOIN projects p ON p.id = i.project_id
+    LEFT JOIN organizations o ON o.id = p.organization_id
     JOIN billing_runs r ON r.id = i.run_id
 """
 

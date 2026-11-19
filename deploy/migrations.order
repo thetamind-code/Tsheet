@@ -6,8 +6,9 @@
 #   migrate_bill_code_owner
 # (Scripts listed below the line are the ones added since the first production release.)
 migrate_apple_signin
+migrate_user_removal
+migrate_position_assignment_codes
 migrate_overtime
 migrate_overtime_rate
 migrate_org_code
-migrate_user_removal
-migrate_position_assignment_codes
+migrate_session_idle

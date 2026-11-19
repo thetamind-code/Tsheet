@@ -55,8 +55,8 @@ $steps = @(
     "compose -f docker-compose.yml exec backend python -m scripts.migrate_apple_signin",
     "compose -f docker-compose.yml exec backend python -m scripts.migrate_overtime",
     "compose -f docker-compose.yml exec backend python -m scripts.migrate_overtime_rate",
-    "compose -f docker-compose.yml exec backend python -m scripts.migrate_org_code"
-    
+    "compose -f docker-compose.yml exec backend python -m scripts.migrate_org_code",
+    "compose -f docker-compose.yml exec backend python -m scripts.migrate_session_idle  
     
 )
 

@@ -20,6 +20,7 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
   const [data, setData] = useState<OrgSettings | null>(null);
   const [country, setCountry] = useState("");
   const [currency, setCurrency] = useState("");
+  const [idle, setIdle] = useState(""); // idle timeout in minutes, "" = never
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [date, setDate] = useState("");
@@ -70,6 +71,7 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
       setData(d);
       setCountry(d.country ?? "");
       setCurrency(d.currency ?? "");
+      setIdle(d.idle_timeout_minutes ? String(d.idle_timeout_minutes) : "");
     }).catch((e) => setMsg({ ok: false, text: e instanceof ApiError ? e.message : "Couldn't load settings." }));
   }, [orgId, year]);
   useEffect(() => { setData(null); void load(); }, [load]);
@@ -95,7 +97,9 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
 
   const fmt = (iso: string) =>
     new Date(iso + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-  const dirty = !!data && (country !== (data.country ?? "") || currency !== (data.currency ?? ""));
+  const idleNum = idle.trim() === "" ? null : Number(idle);
+  const idleValid = idleNum === null || (Number.isInteger(idleNum) && idleNum >= 5 && idleNum <= 1440);
+  const dirty = !!data && idleValid && (country !== (data.country ?? "") || currency !== (data.currency ?? "") || idleNum !== (data.idle_timeout_minutes ?? null));
   const field = "rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink";
 
   return (
@@ -139,13 +143,27 @@ export default function OrgSettingsPage({ isSuperuser = false }: { isSuperuser?:
                   </select>
                 </label>
               </div>
+              <label className="block max-w-xs text-xs font-semibold uppercase tracking-wide text-ink-soft">
+                Idle timeout (minutes)
+                <input
+                  type="number" min={5} max={1440} step={1} inputMode="numeric"
+                  value={idle} onChange={(e) => setIdle(e.target.value)}
+                  placeholder="Never"
+                  className={`${field} mt-1 w-full normal-case font-normal`}
+                />
+                <span className={`mt-1 block normal-case font-normal tracking-normal ${idleValid ? "text-ink-faint" : "text-danger"}`}>
+                  {idleValid
+                    ? "People of this organization are signed out after this long without activity (a warning shows for the last minute). Leave empty for no timeout."
+                    : "Enter a whole number from 5 to 1440, or leave empty."}
+                </span>
+              </label>
               <FxCard orgId={orgId} currency={currency || "INR"} />
               {countries.length === 0 && (
                 <p className="text-xs text-warning">The server's holiday calendar isn't installed (pip install holidays).</p>
               )}
               <button
                 disabled={busy || !dirty}
-                onClick={() => void run(() => orgSettingsApi.save(orgId, country || null, currency || null), "Settings saved.")}
+                onClick={() => void run(() => orgSettingsApi.save(orgId, country || null, currency || null, idleNum), "Settings saved.")}
                 className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
               >
                 Save settings

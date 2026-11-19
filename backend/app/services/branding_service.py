@@ -34,7 +34,8 @@ ALLOWED_CONTENT_TYPES = {
     "image/x-icon": ".ico",
     "image/vnd.microsoft.icon": ".ico",
 }
-LOGO_BASENAME = "logo"
+LOGO_BASENAME = "logo"          # the App Logo (sidebar, sign-in, landing-page header)
+COMPANY_BASENAME = "company"    # the company logo shown as "Powered by" in the landing-page footer
 
 
 def _branding_dir() -> Path:
@@ -43,25 +44,25 @@ def _branding_dir() -> Path:
     return d
 
 
-def _existing_logo_file() -> Optional[Path]:
-    matches = sorted(_branding_dir().glob(f"{LOGO_BASENAME}.*"))
+def _existing_logo_file(basename: str = LOGO_BASENAME) -> Optional[Path]:
+    matches = sorted(_branding_dir().glob(f"{basename}.*"))
     return matches[0] if matches else None
 
 
-def get_logo_url() -> Optional[str]:
+def get_logo_url(basename: str = LOGO_BASENAME) -> Optional[str]:
     """Relative path the frontend appends to its own API base (see
     lib/branding.tsx) — None means "no custom logo uploaded, use the
     bundled default". The `?v=` query param is the file's own random
     token (see save_logo) so a fresh upload is never served from a
     browser's cache of the previous logo at what would otherwise be the
     same URL."""
-    path = _existing_logo_file()
+    path = _existing_logo_file(basename)
     if not path:
         return None
     return f"/media/branding/{path.name}"
 
 
-async def save_logo(file: UploadFile) -> Optional[str]:
+async def save_logo(file: UploadFile, basename: str = LOGO_BASENAME) -> Optional[str]:
     content_type = (file.content_type or "").lower()
     ext = ALLOWED_CONTENT_TYPES.get(content_type)
     if not ext:
@@ -85,18 +86,18 @@ async def save_logo(file: UploadFile) -> Optional[str]:
     d = _branding_dir()
     # Clear out whatever's there first — only one logo file should ever
     # exist, and a previous upload may have used a different extension.
-    for old in d.glob(f"{LOGO_BASENAME}.*"):
+    for old in d.glob(f"{basename}.*"):
         old.unlink(missing_ok=True)
 
     # A random token in the filename (not just "logo.png" every time) is
     # what actually busts caching — a browser, CDN, or intermediate proxy
     # that already has "logo.png" cached would otherwise keep serving the
     # old image at that exact URL after a re-upload.
-    filename = f"{LOGO_BASENAME}.{uuid.uuid4().hex[:10]}{ext}"
+    filename = f"{basename}.{uuid.uuid4().hex[:10]}{ext}"
     (d / filename).write_bytes(data)
     return f"/media/branding/{filename}"
 
 
-def reset_logo() -> None:
-    for old in _branding_dir().glob(f"{LOGO_BASENAME}.*"):
+def reset_logo(basename: str = LOGO_BASENAME) -> None:
+    for old in _branding_dir().glob(f"{basename}.*"):
         old.unlink(missing_ok=True)

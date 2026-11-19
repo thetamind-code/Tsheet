@@ -6,6 +6,7 @@ import { ApiError, invoicesApi, type InvoiceDetail, type InvoiceStatus, type Inv
 import { formatCurrency } from "../lib/format";
 import { formatShortDate, toISODate } from "../lib/dates";
 import { saveBlob } from "../lib/exportReports";
+import { useOrgCurrency } from "../lib/useOrgCurrency";
 
 const btnPrimary = "h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary-hover disabled:opacity-50";
 const btnGhost = "h-9 px-4 rounded-md border border-line text-sm font-semibold text-ink hover:bg-paper disabled:opacity-50";
@@ -36,10 +37,14 @@ function InvoiceList({ onOpen }: { onOpen: (id: string) => void }) {
     invoicesApi.list().then(setRows).catch(() => setError("Couldn't load invoices."));
   }, []);
 
-  const live = (rows ?? []).filter((r) => r.status !== "void");
+  const currency = useOrgCurrency();
+  const allLive = (rows ?? []).filter((r) => r.status !== "void");
+  const live = allLive.filter((r) => r.currency === currency);
   const outstanding = live.filter((r) => r.status === "issued");
+  // The cards are in the currency set in Org Settings. Each invoice keeps the currency it was issued in, so only
+  // invoices in that currency are added up (never mix currencies in one total); others are mentioned underneath.
   const sum = (list: InvoiceSummary[]) => list.reduce((s, r) => s + r.total, 0);
-  const currency = rows?.[0]?.currency ?? "INR";
+  const otherCurrency = allLive.length - live.length;
   const shown = (rows ?? []).filter((r) => !filter || r.status === filter);
 
   return (
@@ -52,6 +57,11 @@ function InvoiceList({ onOpen }: { onOpen: (id: string) => void }) {
         <Stat label="Overdue" value={formatCurrency(sum(outstanding.filter((r) => r.overdue)), currency)} note={`${outstanding.filter((r) => r.overdue).length} invoice${outstanding.filter((r) => r.overdue).length === 1 ? "" : "s"}`} tone="danger" />
         <Stat label="Paid" value={formatCurrency(sum(live.filter((r) => r.status === "paid")), currency)} note={`${live.filter((r) => r.status === "paid").length} invoice${live.filter((r) => r.status === "paid").length === 1 ? "" : "s"}`} tone="success" />
       </div>
+      {otherCurrency > 0 && (
+        <p className="-mt-3 text-xs text-ink-faint">
+          {otherCurrency} invoice{otherCurrency === 1 ? " is" : "s are"} in another currency and not included in these totals.
+        </p>
+      )}
 
       <Panel
         title="Invoices"
@@ -87,7 +97,7 @@ function InvoiceList({ onOpen }: { onOpen: (id: string) => void }) {
                     <tr key={r.id} className="border-b border-line last:border-0 text-sm">
                       <td className="px-5 py-3.5 font-medium text-ink font-mono">{r.invoice_number}</td>
                       <td className="px-5 py-3.5 text-ink">{r.bill_to_name}</td>
-                      <td className="px-5 py-3.5 text-ink-soft">{r.project_name}</td>
+                      <td className="px-5 py-3.5 text-ink-soft">{r.project_code && <span className="block font-mono text-[11px] text-ink-faint">{r.project_code}</span>}{r.project_name}</td>
                       <td className="px-5 py-3.5 text-ink-soft whitespace-nowrap">{fullDate(r.issue_date)}</td>
                       <td className="px-5 py-3.5 text-ink-soft whitespace-nowrap">{fullDate(r.due_date)}</td>
                       <td className="px-5 py-3.5">
@@ -200,7 +210,7 @@ function InvoiceView({ invoiceId, onBack }: { invoiceId: string; onBack: () => v
         <div className="px-8 py-7 flex flex-wrap items-start justify-between gap-4 border-b border-line">
           <div>
             <p className="text-lg font-bold text-ink">{inv.issuer_name ?? "Invoice"}</p>
-            <p className="text-xs text-ink-soft mt-0.5">Project: {inv.project_name}</p>
+            <p className="text-xs text-ink-soft mt-0.5">Project: {inv.project_code ? <span className="font-mono">{inv.project_code}</span> : null}{inv.project_code ? " · " : ""}{inv.project_name}</p>
             <p className="text-xs text-ink-soft">Billing period: {fullDate(inv.period_start)} – {fullDate(inv.period_end)}</p>
           </div>
           <div className="text-right">

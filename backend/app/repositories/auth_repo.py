@@ -28,14 +28,14 @@ def link_oauth_account(db: Database, user_id: str, provider: str, provider_user_
 
 # ------------------------------- Refresh tokens -------------------------------
 
-def store_refresh_token(db: Database, user_id: str, token_hash: str, expires_at: str) -> str:
+def store_refresh_token(db: Database, user_id: str, token_hash: str, expires_at: str, session_id: Optional[str] = None) -> str:
     token_id = new_uuid()
     db.execute_write(
         """
-        INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked, created_at)
-        VALUES (?, ?, ?, ?, 0, ?)
+        INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked, created_at, session_id)
+        VALUES (?, ?, ?, ?, 0, ?, ?)
         """,
-        (token_id, user_id, token_hash, expires_at, utcnow_iso()),
+        (token_id, user_id, token_hash, expires_at, utcnow_iso(), session_id or token_id),
     )
     return token_id
 
@@ -52,6 +52,15 @@ def revoke_refresh_token(db: Database, token_hash: str) -> None:
         "UPDATE refresh_tokens SET revoked = 1 WHERE token_hash = ?",
         (token_hash,),
     )
+
+
+def session_is_live(db: Database, session_id: str) -> bool:
+    """True while some refresh token of this sign-in is still unrevoked (it is rotated on each refresh)."""
+    return bool(db.fetch_one("SELECT 1 AS x FROM refresh_tokens WHERE session_id = ? AND revoked = 0", (session_id,)))
+
+
+def revoke_session(db: Database, session_id: str) -> None:
+    db.execute_write("UPDATE refresh_tokens SET revoked = 1 WHERE session_id = ?", (session_id,))
 
 
 def revoke_all_refresh_tokens_for_user(db: Database, user_id: str) -> None:

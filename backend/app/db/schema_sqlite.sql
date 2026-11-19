@@ -79,9 +79,13 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
     token_hash          TEXT NOT NULL UNIQUE,
     expires_at          TEXT NOT NULL,
     revoked             INTEGER NOT NULL DEFAULT 0,
-    created_at          TEXT NOT NULL
+    created_at          TEXT NOT NULL,
+    -- One id for a whole sign-in: kept when the refresh token rotates and carried inside its access tokens,
+    -- so ending the session (User Session Management, logout, password reset) rejects them at once.
+    session_id          TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_session_id ON refresh_tokens(session_id);
 
 -- "Forgot password" links. Only the SHA-256 hash of the token is stored
 -- (see app/core/security.py's generate_password_reset_token /
@@ -612,6 +616,8 @@ CREATE TABLE IF NOT EXISTS organization_settings (
     organization_id     TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
     country_code        TEXT,
     currency            TEXT,
+    -- Minutes of inactivity after which the organization's people are signed out (NULL = never).
+    idle_timeout_minutes INTEGER,
     updated_at          TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS holidays (

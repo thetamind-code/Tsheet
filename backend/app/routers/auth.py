@@ -1,6 +1,6 @@
 import secrets
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Form, Query
 from fastapi.responses import RedirectResponse
 
 from app.core.config import settings
@@ -50,6 +50,13 @@ def logout(payload: LogoutRequest, db: Database = Depends(get_db)):
 @router.get("/me", response_model=UserOut)
 def me(current_user: dict = Depends(get_current_user)):
     return current_user
+
+
+@router.get("/session-policy")
+def session_policy(current_user: dict = Depends(get_current_user), db: Database = Depends(get_db)):
+    """What the browser enforces for this person: sign out after this many idle minutes (null = never)."""
+    from app.services import session_service
+    return {"idle_timeout_minutes": session_service.idle_timeout_for(db, current_user)}
 
 
 # --------------------------- Forgot / reset password ---------------------------
@@ -123,3 +130,36 @@ async def microsoft_login_callback(code: str = Query(...), db: Database = Depend
     except Exception:
         return RedirectResponse(auth_service.oauth_error_redirect("Microsoft sign-in failed. Please try again."))
     return RedirectResponse(auth_service.oauth_success_redirect(tokens))
+
+
+# ------------------------------ Sign in with Apple ------------------------------
+
+@router.get("/apple/login")
+def apple_login_start():
+    """Redirects the browser to Apple's sign-in page (or back to the app with a message if it isn't set up)."""
+    if not auth_service.apple_configured():
+        return RedirectResponse(auth_service.oauth_error_redirect(
+            "Sign in with Apple isn't set up yet. Please use another sign-in method."))
+    return RedirectResponse(auth_service.apple_authorize_url())
+
+
+@router.post("/apple/callback")
+async def apple_login_callback(
+    code: str = Form(""),
+    state: str = Form(""),
+    error: str = Form(""),
+    user: str = Form(""),
+    db: Database = Depends(get_db),
+):
+    """Apple POSTs the result here (form_post). We answer 303 so the browser then GETs the SPA, with the tokens in
+    the URL fragment, exactly like the Google/Microsoft flows."""
+    if error or not code:
+        msg = "Apple sign-in was cancelled." if error == "user_cancelled_authorize" else "Apple sign-in failed. Please try again."
+        return RedirectResponse(auth_service.oauth_error_redirect(msg), status_code=303)
+    try:
+        tokens = await auth_service.apple_login(db, code=code, state=state, user_json=user)
+    except AppError as exc:
+        return RedirectResponse(auth_service.oauth_error_redirect(exc.message), status_code=303)
+    except Exception:
+        return RedirectResponse(auth_service.oauth_error_redirect("Apple sign-in failed. Please try again."), status_code=303)
+    return RedirectResponse(auth_service.oauth_success_redirect(tokens), status_code=303)
