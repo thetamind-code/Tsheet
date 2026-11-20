@@ -77,7 +77,7 @@ export default function LoginScreen({ onLogin, onForgotPassword, onHome, initial
             <button type="button" onClick={onHome} title="Back to the home page" aria-label="Back to the home page" className="cursor-pointer rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"><Logo height={55} chip={false} /></button>
           </div>
           <h1 className="text-4xl font-semibold text-sidebar-fg leading-tight mb-4 max-w-md">
-            iPM — Add More Synergy. Unlock More Value.
+            Tsheet — Unlock More Value.
           </h1>
           <p className="text-sidebar-fg-muted text-base leading-relaxed max-w-sm">
             Log hours, route approvals, and see where every hour on a project
