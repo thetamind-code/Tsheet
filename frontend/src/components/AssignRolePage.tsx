@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Avatar, Panel, StatusBadge, XIcon } from "../lib/ui";
 import { ApiError, organizationsApi, roleLabel, usersApi, type OrganizationOut, type Role, type User } from "../lib/api";
 import CreateUserPanel from "./CreateUserPanel";
+import { emailProblem, personNameProblem } from "../lib/inputGuard";
 
 // Shared column template for the header and every row.
 const ROW = "grid grid-cols-[minmax(220px,1.6fr)_150px_100px_minmax(240px,1.3fr)_minmax(200px,1fr)_minmax(480px,2.2fr)] items-center gap-3 px-5";
@@ -280,6 +281,10 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
   const managers = (users ?? []).filter((u) => u.role === "manager");
   // Who someone can report to: any manager, or an admin (e.g. the first manager under an admin).
   const reportTargets = (users ?? []).filter((u) => u.role === "manager" || u.role === "admin");
+
+  // Edit user: a name or email is checked only when it is being changed, so existing accounts can still be saved.
+  const editNameProblem = editing && editName.trim() !== editing.full_name ? personNameProblem(editName, "Full name") : null;
+  const editEmailProblem = editing && editEmail.trim() !== editing.email ? emailProblem(editEmail) : null;
 
   return (
     <div className="space-y-4">
@@ -608,8 +613,10 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
             id="edit-user-name"
             value={editName}
             onChange={(e) => setEditName(e.target.value)}
-            className="w-full h-9 rounded-md border border-line bg-surface px-3 text-sm text-ink mb-3"
+            aria-invalid={!!editNameProblem}
+            className={`w-full h-9 rounded-md border bg-surface px-3 text-sm text-ink ${editNameProblem ? "border-danger mb-1" : "border-line mb-3"}`}
           />
+          {editNameProblem && <p className="mb-3 text-[11px] text-danger">{editNameProblem}</p>}
           <label className="block text-xs font-semibold uppercase tracking-wide text-ink-soft mb-1" htmlFor="edit-user-email">
             Email
           </label>
@@ -619,8 +626,10 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
             value={editEmail}
             onChange={(e) => setEditEmail(e.target.value)}
             disabled={editing.auth_provider !== "local"}
-            className="w-full h-9 rounded-md border border-line bg-surface px-3 text-sm text-ink disabled:opacity-60"
+            aria-invalid={!!editEmailProblem}
+            className={`w-full h-9 rounded-md border bg-surface px-3 text-sm text-ink disabled:opacity-60 ${editEmailProblem ? "border-danger" : "border-line"}`}
           />
+          {editEmailProblem && <p className="mt-1 text-[11px] text-danger">{editEmailProblem}</p>}
           {editing.auth_provider !== "local" && (
             <p className="mt-1 text-[11px] text-ink-faint">This account signs in with Google, Microsoft or Apple, so the email can't be changed.</p>
           )}
@@ -668,7 +677,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
             </button>
             <button
               onClick={saveEdit}
-              disabled={editSaving || !editName.trim() || !editEmail.trim()}
+              disabled={editSaving || !editName.trim() || !editEmail.trim() || !!editNameProblem || !!editEmailProblem}
               className="flex-1 h-9 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary-hover transition-colors disabled:opacity-60"
             >
               {editSaving ? "Saving…" : "Save"}

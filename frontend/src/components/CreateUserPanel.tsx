@@ -6,15 +6,17 @@
 // generates a temporary one and returns it ONCE; this card shows it (with
 // copy / download) right after creation. Creating an account doesn't give it
 // a license seat — that's still done on the Activation Codes page.
-import { useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Panel, PlusIcon } from "../lib/ui";
 import {
   ApiError,
+  authApi,
   usersApi,
   type OrganizationOut,
   type User,
   type UserImportOut,
 } from "../lib/api";
+import { emailProblem, passwordProblem, personNameProblem } from "../lib/inputGuard";
 
 type Mode = "single" | "bulk";
 
@@ -64,12 +66,109 @@ export default function CreateUserPanel({ managers, onCreated, isSuperuser = fal
   );
 }
 
+const roleText = (u: User) => (u.role === "admin" ? "Admin" : "Manager");
+
+/** "Reports to": a search box. Type a name or email to narrow the list; you must pick someone from it. */
+function ReportsToPicker({
+  options, value, onChange, onCleared, invalid, className,
+}: { options: User[]; value: string; onChange: (id: string) => void; onCleared: () => void; invalid: boolean; className: string }) {
+  const [text, setText] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const listRef = useRef<HTMLUListElement>(null);
+  const selected = options.find((o) => o.id === value) ?? null;
+  const labelOf = (u: User) => `${u.full_name} (${roleText(u)})`;
+
+  const matches = useMemo(() => {
+    const q = text.trim().toLowerCase();
+    const hit = q ? options.filter((o) => `${o.full_name} ${o.email} ${roleText(o)}`.toLowerCase().includes(q)) : options;
+    return [...hit].sort((x, y) => (x.role === y.role ? x.full_name.localeCompare(y.full_name) : x.role === "admin" ? -1 : 1));
+  }, [options, text]);
+
+  useEffect(() => {
+    listRef.current?.children[active]?.scrollIntoView?.({ block: "nearest" });
+  }, [active, open]);
+
+  function choose(u: User) {
+    onChange(u.id);
+    setText("");
+    setOpen(false);
+  }
+
+  return (
+    <div className="relative" onBlur={() => { setOpen(false); setText(""); }}>
+      <input
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-required="true"
+        aria-invalid={invalid}
+        aria-activedescendant={open && matches[active] ? `${listId}-${matches[active].id}` : undefined}
+        autoComplete="off"
+        value={open ? text : selected ? labelOf(selected) : ""}
+        placeholder={open && selected ? labelOf(selected) : "Search a Manager or Admin…"}
+        onFocus={() => { setOpen(true); setText(""); setActive(Math.max(0, matches.findIndex((m) => m.id === value))); }}
+        onChange={(e) => { setText(e.target.value); setOpen(true); setActive(0); }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive((i) => Math.min(i + 1, Math.max(0, matches.length - 1))); }
+          else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
+          else if (e.key === "Enter") { if (open && matches[active]) { e.preventDefault(); choose(matches[active]); } }
+          else if (e.key === "Escape") { setOpen(false); setText(""); }
+        }}
+        className={`${className} pr-8`}
+      />
+      {selected && !open && (
+        <button
+          type="button"
+          aria-label="Clear Reports to"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => { onChange(""); onCleared(); }}
+          className="absolute right-2 top-1/2 -translate-y-1/2 mt-0.5 text-ink-faint hover:text-ink text-base leading-none"
+        >
+          ×
+        </button>
+      )}
+      {open && (
+        <ul
+          id={listId}
+          ref={listRef}
+          role="listbox"
+          className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-auto rounded-md border border-line bg-surface shadow-lg py-1"
+        >
+          {matches.length === 0 && <li className="px-3 py-2 text-sm text-ink-soft">No Manager or Admin matches “{text.trim()}”.</li>}
+          {matches.map((m, i) => (
+            <li
+              key={m.id}
+              id={`${listId}-${m.id}`}
+              role="option"
+              aria-selected={m.id === value}
+              onMouseDown={(e) => { e.preventDefault(); choose(m); }}
+              onMouseEnter={() => setActive(i)}
+              className={`flex items-center justify-between gap-3 px-3 py-2 text-sm cursor-pointer ${i === active ? "bg-paper" : ""}`}
+            >
+              <span className="min-w-0">
+                <span className={`block truncate text-ink ${m.id === value ? "font-semibold" : ""}`}>{m.full_name}</span>
+                <span className="block truncate text-[11px] text-ink-soft">{m.email}</span>
+              </span>
+              <span className="flex-shrink-0 rounded border border-line px-1.5 text-[10px] text-ink-soft">{roleText(m)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function SingleUserForm({ managers, onCreated, isSuperuser, orgs }: { managers: User[]; onCreated: () => void; isSuperuser: boolean; orgs: OrganizationOut[] }) {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"employee" | "manager" | "admin">("employee");
   const [orgId, setOrgId] = useState("");
   const [managerId, setManagerId] = useState("");
+  const [reportsCleared, setReportsCleared] = useState(false); // the person emptied "Reports to" themselves: don't refill it
+  const [meId, setMeId] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [assignLicense, setAssignLicense] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -77,8 +176,28 @@ function SingleUserForm({ managers, onCreated, isSuperuser, orgs }: { managers: 
   const [done, setDone] = useState<{ name: string; email: string; tempPassword: string | null; license: { ok: boolean; message: string } | null } | null>(null);
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    authApi.me().then((u) => setMeId(u.id)).catch(() => {});
+  }, []);
+
+  // "Reports to" starts as the Admin of this organization: the signed-in Admin, or the organization's Admin. The
+  // superuser belongs to no organization, so nothing is filled in for them.
+  const defaultAdminId = useMemo(() => {
+    if (isSuperuser) return "";
+    const admins = managers.filter((m) => m.role === "admin");
+    return (admins.find((a) => a.id === meId) ?? [...admins].sort((x, y) => x.full_name.localeCompare(y.full_name))[0])?.id ?? "";
+  }, [managers, isSuperuser, meId]);
   const isAdminRole = role === "admin";
-  const valid = fullName.trim() && /^\S+@\S+\.\S+$/.test(email.trim()) && (isAdminRole ? !!orgId : !!managerId);
+  useEffect(() => {
+    if (!isAdminRole && !managerId && !reportsCleared && defaultAdminId) setManagerId(defaultAdminId);
+  }, [defaultAdminId, isAdminRole, managerId, reportsCleared]);
+
+  // Typed text is checked as people type (the server checks again).
+  const nameProblem = fullName ? personNameProblem(fullName, "Full name") : null;
+  const emailProb = email ? emailProblem(email) : null;
+  const passwordProb = passwordProblem(password);
+  const valid =
+    !!fullName.trim() && !nameProblem && !!email.trim() && !emailProb && !passwordProb && (isAdminRole ? !!orgId : !!managerId);
 
   async function submit() {
     if (!valid) return;
@@ -104,7 +223,8 @@ function SingleUserForm({ managers, onCreated, isSuperuser, orgs }: { managers: 
       setFullName("");
       setEmail("");
       setRole("employee");
-      setManagerId("");
+      setManagerId(""); // refilled with the organization's Admin
+      setReportsCleared(false);
       setOrgId("");
       setPassword("");
       onCreated();
@@ -125,23 +245,29 @@ function SingleUserForm({ managers, onCreated, isSuperuser, orgs }: { managers: 
     }
   }
 
-  const input = "mt-1 w-full h-9 px-2.5 rounded-md border border-line text-sm text-ink bg-surface";
+  const field = (bad: boolean) =>
+    `mt-1 w-full h-9 px-2.5 rounded-md border text-sm text-ink bg-surface focus:outline-none ${bad ? "border-danger focus:border-danger" : "border-line focus:border-primary"}`;
   const label = "text-[11px] font-medium text-ink-soft";
+  const hint = "mt-1 text-[11px] text-ink-faint";
+  const err = "mt-1 text-[11px] text-danger";
+  const star = <span className="text-danger"> *</span>;
 
   return (
     <div className="space-y-4">
       <div className="grid sm:grid-cols-2 gap-3">
         <div>
-          <label className={label}>Full name *</label>
-          <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Jane Doe" className={input} />
+          <label className={label} htmlFor="cu-name">Full name{star}</label>
+          <input id="cu-name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Jane Doe" autoComplete="off" aria-required="true" aria-invalid={!!nameProblem} className={field(!!nameProblem)} />
+          {nameProblem ? <p className={err}>{nameProblem}</p> : <p className={hint}>Letters, numbers, spaces and . &amp; _ - &apos; only.</p>}
         </div>
         <div>
-          <label className={label}>Email *</label>
-          <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="jane.doe@company.com" className={input} />
+          <label className={label} htmlFor="cu-email">Email{star}</label>
+          <input id="cu-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="jane.doe@company.com" autoComplete="off" aria-required="true" aria-invalid={!!emailProb} className={field(!!emailProb)} />
+          {emailProb && <p className={err}>{emailProb}</p>}
         </div>
         <div>
-          <label className={label}>Access level</label>
-          <select value={role} onChange={(e) => setRole(e.target.value as "employee" | "manager" | "admin")} className={input}>
+          <label className={label} htmlFor="cu-role">Access level</label>
+          <select id="cu-role" value={role} onChange={(e) => setRole(e.target.value as "employee" | "manager" | "admin")} className={field(false)}>
             <option value="employee">Employee</option>
             <option value="manager">Manager</option>
             {isSuperuser && <option value="admin">Admin</option>}
@@ -149,8 +275,8 @@ function SingleUserForm({ managers, onCreated, isSuperuser, orgs }: { managers: 
         </div>
         {isAdminRole && isSuperuser ? (
         <div>
-          <label className={label}>Organization *</label>
-          <select value={orgId} onChange={(e) => setOrgId(e.target.value)} required aria-required="true" className={input}>
+          <label className={label} htmlFor="cu-org">Organization{star}</label>
+          <select id="cu-org" value={orgId} onChange={(e) => setOrgId(e.target.value)} required aria-required="true" className={field(false)}>
             <option value="">Select an organization…</option>
             {orgs.filter((o) => o.is_active !== false).map((o) => (
               <option key={o.id} value={o.id}>
@@ -162,37 +288,37 @@ function SingleUserForm({ managers, onCreated, isSuperuser, orgs }: { managers: 
         </div>
         ) : (
         <div>
-          <label className={label}>Reports to *</label>
-          <select
+          <label className={label} htmlFor="cu-reports">Reports to{star}</label>
+          <ReportsToPicker
+            options={managers}
             value={managerId}
-            onChange={(e) => setManagerId(e.target.value)}
-            required
-            aria-required="true"
-            className={input}
-          >
-            <option value="">Select a Manager or Admin…</option>
-            {managers.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.full_name}
-                {m.role === "admin" ? " (Admin)" : ""}
-              </option>
-            ))}
-          </select>
+            onChange={setManagerId}
+            onCleared={() => setReportsCleared(true)}
+            invalid={false}
+            className={field(false)}
+          />
           {managers.length === 0 && (
             <p className="mt-1 text-[11px] text-warning">There is no Manager or Admin to choose from yet.</p>
           )}
         </div>
         )}
         <div className="sm:col-span-2">
-          <label className={label}>Password</label>
+          <label className={label} htmlFor="cu-pw">Password</label>
           <input
+            id="cu-pw"
             type="text"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Leave blank to generate a strong temporary password"
             autoComplete="off"
-            className={input}
+            aria-invalid={!!passwordProb}
+            className={field(!!passwordProb)}
           />
+          {passwordProb ? (
+            <p className={err}>{passwordProb} A password needs 10+ characters with upper &amp; lower case, a number and a symbol.</p>
+          ) : (
+            <p className={hint}>Optional. If you set one: 10+ characters with upper &amp; lower case, a number and a symbol.</p>
+          )}
         </div>
         <label className="sm:col-span-2 flex items-start gap-2 text-sm text-ink cursor-pointer">
           <input
@@ -307,7 +433,7 @@ function BulkImport({ onCreated }: { onCreated: () => void }) {
         </li>
         <li>
           Columns match the Create user form: Full Name, Email and Reports To (the Manager or Admin's email) are required; Access Level (Employee or Manager),
-          Password (blank = generated) and Assign License (Yes or No, blank = Yes) are optional.
+          Password (blank = generated) and Assign License (Yes or No, blank = Yes) are optional. Full Name may use letters, numbers, spaces and . &amp; _ - &apos; only.
         </li>
         <li>Upload the saved .xlsx or .csv file below — up to 500 users at a time.</li>
       </ol>

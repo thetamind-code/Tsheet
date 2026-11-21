@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
 from app.gateway.errors import register_exception_handlers
+from app.gateway.input_guard import InputGuardMiddleware
 from app.gateway.middleware import RateLimitMiddleware, RequestIDMiddleware, TimingMiddleware
 from app.routers import assignment_router, billing_router, budget_router, connector_router, task_router, invoice_router, delegation_router, speech_router, organization_router, hierarchy_router, session_router, auth, bill_code_router, branding, holidays, documents_router, org_settings_router, leaves, feature_router, insights_router, licensing, notification_settings_router, notifications, projects, reports, role_router, timesheets, users
 
@@ -82,6 +83,9 @@ app = FastAPI(
 # etc.), not just successful ones. With CORS added first (as it was),
 # a raw backend error lost its CORS headers on the way out and the browser
 # reported it as a CORS failure instead of showing the real error.
+# Added FIRST = innermost: rate limiting and the request id wrap it, and CORS still wraps its error responses.
+# It refuses scripts / HTML in JSON bodies and checks project create rules (see app/gateway/input_guard.py).
+app.add_middleware(InputGuardMiddleware)
 app.add_middleware(RequestIDMiddleware)
 app.add_middleware(TimingMiddleware)
 app.add_middleware(RateLimitMiddleware, requests_per_minute=settings.RATE_LIMIT_PER_MINUTE)

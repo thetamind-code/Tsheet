@@ -23,6 +23,7 @@ from pydantic import EmailStr, TypeAdapter, ValidationError
 from app.core.password_policy import validate_password_strength
 from app.core.security import hash_password
 from app.db.database import Database
+from app.gateway import input_guard
 from app.gateway.errors import AppError, ConflictError, NotFoundError
 from app.models.user import UserCreatedOut, UserImportOut, UserImportRowResult, UserOut
 from app.repositories import organization_repo, user_repo
@@ -107,6 +108,10 @@ def create_user(
     organization_id: Optional[str] = None,
 ) -> UserCreatedOut:
     email = email.strip()
+    # No scripts / HTML, and only letters, numbers, spaces and . & _ - ' in a person's name (same rule as the form).
+    problem = input_guard.check_text("full_name", full_name) or input_guard.person_name_problem("Full name", full_name)
+    if problem:
+        raise AppError(problem, code="VALIDATION_ERROR", status_code=422)
     if user_repo.get_by_email_ci(db, email):
         raise ConflictError("An account with this email already exists.")
     if role == "admin":
@@ -179,7 +184,7 @@ def build_template() -> bytes:
     lines = [
         ("How to use this template (same fields as the Create user form)", True),
         ("1. Fill one user per row on the 'Users' sheet. The grey example row can be overwritten or deleted.", False),
-        ("2. Full Name and Email are required.", False),
+        ("2. Full Name and Email are required. Full Name may use letters, numbers, spaces and . & _ - ' only (no scripts or HTML).", False),
         ("3. Access Level: Employee or Manager. Leave blank for Employee.", False),
         ("4. Reports To (required): the email of an EXISTING Manager or Admin this person reports to.", False),
         ("5. Password (optional): leave blank and a strong temporary password is generated for you.", False),

@@ -7,8 +7,11 @@ Rules:
   * A project is created whenever its own details are valid, even if the file has no
     bill-code rows at all or some of them are wrong. Bad bill-code rows are skipped and
     reported as warnings on that project; they never block the project.
-  * A bad project row (missing/duplicate name, unknown organization or manager, bad dates...)
+  * A bad project row (missing/duplicate name, missing Start/End Date, unknown organization or manager, bad dates...)
     is reported per row; the other rows are still imported.
+  * Files (.xlsx / .csv) are imported in strict mode: Start Date and End Date are required, names may only use
+    letters, numbers, spaces and . & _ - , and scripts / HTML are refused anywhere. Connector imports are not
+    strict (their data comes from another system), but scripts / HTML are still refused.
   * Project names must be unique (case-insensitive), within the file and against existing projects.
 """
 from datetime import date, datetime
@@ -21,6 +24,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from app.db.database import Database
 from app.dependencies import is_superuser
+from app.gateway import input_guard
 from app.gateway.errors import AppError
 from app.models.project import ProjectBillCodeIn, ProjectImportOut, ProjectImportRowResult
 from app.repositories import bill_code_repo, organization_repo, project_bill_code_repo, project_repo, role_repo, user_repo
@@ -109,10 +113,10 @@ def build_template(db: Database, user: Optional[dict] = None) -> bytes:
     info = wb.create_sheet("Instructions")
     lines = [
         ("How to use this template", True),
-        ("1. 'Projects' sheet: one project per row. Only Project Name is required. The grey example rows can be overwritten or deleted.", False),
+        ("1. 'Projects' sheet: one project per row. Project Name, Start Date and End Date are required; a row without them is not imported. The grey example rows can be overwritten or deleted.", False),
         ("2. Organization and Manager Email are optional. Organization must match an existing active organization by name; Manager Email must be an existing manager or admin. Blank manager = you.", False),
         ("   Project Code is not needed: every project gets a code made from its organization's code (PRJ-ABC-0001, PRJ-ABC-0002...).", False),
-        ("3. Status: active (default), completed or archived. Dates: yyyy-mm-dd (or dd-mm-yyyy). Bill Hours Per Day: 8 if blank.", False),
+        ("3. Status: active (default), completed or archived. Dates: yyyy-mm-dd (or dd-mm-yyyy), End Date not before Start Date. Bill Hours Per Day: 8 if blank. Project and client names may use letters, numbers, spaces and . & _ - only.", False),
         ("4. 'Bill codes' sheet is OPTIONAL. Add one row per bill code to attach to a project: Project Name (same as on the Projects sheet), Bill Code, optional Role, and Rate.", False),
         ("   A bill code or role that doesn't exist yet is created automatically (a new role gets Employee access; bill codes are active) and attached. Description and Bill Type (billable / non_billable, default billable) are only used when the code is created.", False),
         ("5. Projects are created even without any bill-code rows. A bill-code row that can't be used (already on another project, bad rate...) is skipped and reported; the project is still created.", False),
@@ -133,6 +137,19 @@ def build_template(db: Database, user: Optional[dict] = None) -> bytes:
 
 def _cell(v) -> str:
     return "" if v is None else str(v).strip()
+
+
+def _safe(key: str, value, *, name_rule: bool = False) -> None:
+    """Refuse scripts / HTML / control characters in imported text (the same rules as the API's input guard). With
+    `name_rule` (file imports) a name may also only use letters, numbers, spaces and . & _ - ."""
+    text = _cell(value)
+    if not text:
+        return
+    problem = input_guard.check_text(key, text)
+    if not problem and name_rule:
+        problem = input_guard.name_chars_problem(input_guard.label_for(key), text)
+    if problem:
+        raise ValueError(problem)
 
 
 def _date(v, label: str) -> Optional[date]:
@@ -285,14 +302,17 @@ def parse_workbook(data: bytes) -> tuple[list[dict], list[str]]:
 
 def import_projects(db: Database, data: bytes, *, current_user: dict) -> ProjectImportOut:
     records, notes = parse_workbook(data)
-    return import_records(db, records, current_user=current_user, notes=notes)
+    return import_records(db, records, current_user=current_user, notes=notes, strict=True)
 
 
 def import_records(
     db: Database, records: list[dict], *, current_user: dict, on_duplicate: str = "fail", notes: Optional[list[str]] = None,
-    organization_id: Optional[str] = None,
+    organization_id: Optional[str] = None, strict: bool = False,
 ) -> ProjectImportOut:
     """The import engine, shared by the Excel template and every connector source.
+
+    `strict` is for files (.xlsx / .csv): Start Date and End Date are required and names may only use letters,
+    numbers, spaces and . & _ - . Connector sources keep strict=False; scripts / HTML are refused either way.
 
     `records` are canonical project dicts (see parse_workbook). `on_duplicate`: 'fail' reports a project
     whose name already exists as a failed row; 'skip' reports it as skipped (right for repeated syncs).
@@ -318,6 +338,8 @@ def import_records(
                 raise ValueError("Project Name is required.")
             if len(name) > 200:
                 raise ValueError("Project Name is too long (200 characters max).")
+            _safe("project_name", name, name_rule=strict)
+            _safe("client_name", rec.get("client"), name_rule=strict)
             key = name.lower()
             if key in seen:
                 raise ValueError("This project name appears more than once in the file.")
@@ -336,6 +358,10 @@ def import_records(
                 raise ValueError("Status must be 'active', 'completed' or 'archived'.")
             start = _date(rec.get("start_date"), "Start Date")
             end = _date(rec.get("end_date"), "End Date")
+            if strict and not start:
+                raise ValueError("Start Date is required.")
+            if strict and not end:
+                raise ValueError("End Date is required.")
             if start and end and end < start:
                 raise ValueError("End Date can't be before Start Date.")
             raw_hours = rec.get("bill_hours")
@@ -408,6 +434,9 @@ def import_records(
                     if not 0 <= rate <= 9_999_999:
                         raise ValueError(f"Rate for '{code_txt}' must be between 0 and 9,999,999.")
                     role_name = _cell(brow.get("role"))
+                    _safe("bill_code", code_txt)
+                    _safe("role_name", role_name)
+                    _safe("description", brow.get("description"))
                     role_id = None
                     role_missing = False
                     if role_name:
