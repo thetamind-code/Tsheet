@@ -47,6 +47,18 @@ def get_refresh_token(db: Database, token_hash: str) -> Optional[dict]:
     )
 
 
+def get_refresh_token_any(db: Database, token_hash: str) -> Optional[dict]:
+    """Like get_refresh_token, but also returns a token that was already revoked (rotated, logged out, session ended).
+    Needed to recognise a token being used a second time."""
+    return db.fetch_one("SELECT * FROM refresh_tokens WHERE token_hash = ?", (token_hash,))
+
+
+def session_last_issued(db: Database, session_id: str):
+    """When the newest refresh token of this sign-in was issued (the last rotation), or None."""
+    row = db.fetch_one("SELECT MAX(created_at) AS last_issued FROM refresh_tokens WHERE session_id = ?", (session_id,))
+    return row["last_issued"] if row else None
+
+
 def revoke_refresh_token(db: Database, token_hash: str) -> None:
     db.execute_write(
         "UPDATE refresh_tokens SET revoked = 1 WHERE token_hash = ?",

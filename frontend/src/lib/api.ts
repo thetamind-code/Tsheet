@@ -1997,3 +1997,35 @@ export const documentsApi = {
   ask: (question: string, history: { role: "user" | "assistant"; content: string }[], organizationId?: string) =>
     request<RagAnswer>("/documents/ask", { method: "POST", body: { question, history, organization_id: organizationId } }),
 };
+
+// ---- Product tour ---------------------------------------------------------
+export type TourRole = "admin" | "manager" | "employee";
+export interface TourStep { id?: string; position?: number; target: string; title: string; message: string; enabled?: boolean; page?: string; selector?: string }
+export interface TourConfig { role: TourRole; enabled: boolean; steps: TourStep[]; updated_at?: string | null }
+export interface TourMine { show: boolean; user_enabled: boolean; role: string; steps: TourStep[] }
+
+export const tourApi = {
+  /** The signed-in user's tour (show=false when off, empty, or for the superuser). */
+  /** `replay` ignores the user's own off switch: they asked to see the tour again. */
+  me: (replay = false) => request<TourMine>("/tour/me", { query: { replay: replay || undefined } }),
+  /** The user's own "show the tour when I sign in" switch (profile). */
+  setMine: (enabled: boolean) => request<TourMine>("/tour/me", { method: "PUT", body: { enabled } }),
+  /** Superuser: all three role tours. */
+  config: () => request<TourConfig[]>("/tour/config"),
+  saveRole: (role: TourRole, enabled: boolean, steps: TourStep[]) =>
+    request<TourConfig>(`/tour/config/${role}`, {
+      method: "PUT",
+      body: { enabled, steps: steps.map(({ target, title, message, enabled, page, selector }) => ({ target, title, message, enabled: enabled !== false, page: page || "", selector: selector || "" })) },
+    }),
+};
+
+/** Anyone can run their tour again; the launcher in AppShell listens for this. */
+export const TOUR_REPLAY_EVENT = "tsheet:tour-replay";
+export function requestTourReplay() { window.dispatchEvent(new CustomEvent(TOUR_REPLAY_EVENT)); }
+
+/** sessionStorage flag set by a fresh sign-in; ProductTour consumes it once. */
+export const TOUR_PENDING_KEY = "tsheet.tour.pending";
+export function markTourPending() { try { sessionStorage.setItem(TOUR_PENDING_KEY, "1"); } catch { /* private mode */ } }
+export function takeTourPending(): boolean {
+  try { const v = sessionStorage.getItem(TOUR_PENDING_KEY); sessionStorage.removeItem(TOUR_PENDING_KEY); return v === "1"; } catch { return false; }
+}

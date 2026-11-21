@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Avatar, CheckIcon, PasswordRulesChecklist, passwordMeetsClientRules } from "../lib/ui";
 import { ApiError, roleLabel, usersApi, type User } from "../lib/api";
+import TourPreferenceSwitch from "./TourPreferenceSwitch";
 
 interface SettingsPageProps {
   user: User;
@@ -180,6 +181,7 @@ export default function SettingsPage({ user, onUserUpdate }: SettingsPageProps) 
               ))}
             </div>
           </div>
+          <TourPreferenceSwitch hidden={user.is_superuser} />
           <div className="px-6 py-4">
             <p className="text-sm font-medium text-ink mb-3">Notification Preferences</p>
             <div className="space-y-3">

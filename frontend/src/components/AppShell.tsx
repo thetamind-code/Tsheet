@@ -19,6 +19,10 @@ import { notificationsApi, type NotificationOut } from "../lib/api";
 import { formatDateTime } from "../lib/dates";
 import { pageFeature, useFeatures } from "../lib/ui";
 import ChatWidget from "./ChatWidget";
+import { TourLauncher } from "./ProductTour";
+import TourPicker from "./TourPicker";
+import { TourReplayButton } from "./TourPreferenceSwitch";
+import type { TourRole } from "../lib/api";
 
 type Page =
   | "dashboard"
@@ -51,7 +55,8 @@ type Page =
   | "user-sessions"
   | "branding"
   | "holidays"
-  | "documents";
+  | "documents"
+  | "product-tour";
 
 interface AppShellProps {
   role: "employee" | "manager";
@@ -119,6 +124,7 @@ const SU = {
   insights: { id: "reports", label: "AI powered Insights", icon: ChartIcon },
   license: { id: "pricing", label: "Buy License", icon: TagIcon },
   activation: { id: "activation-codes", label: "Product and User Activation", icon: ShieldIcon },
+  tour: { id: "product-tour", label: "Product Tour", icon: CheckCircleIcon },
   sessions: { id: "user-sessions", label: "User Session Management", icon: ShieldIcon },
   features: { id: "feature-management", label: "Feature Management", icon: CheckCircleIcon },
   branding: { id: "branding", label: "Branding", icon: TagIcon },
@@ -157,7 +163,7 @@ function buildGroups(superuser: boolean): NavGroup[] {
     { heading: "Org setup", items: [SU.holidays, SU.connectors, SU.notifications, ...(superuser ? [] : [SU.organizations])] },
   ];
   if (superuser) {
-    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.sessions, SU.features, SU.branding] });
+    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.sessions, SU.features, SU.branding, SU.tour] });
   }
   groups.push(
     { heading: "People", items: superuser
@@ -169,6 +175,15 @@ function buildGroups(superuser: boolean): NavGroup[] {
   );
   return groups;
 }
+/** Sidebar items each role can point a tour step at (for the superuser's Product Tour builder). */
+export function tourTargets(): Record<TourRole, { id: string; label: string }[]> {
+  const flat = (groups: NavGroup[]) => {
+    const seen = new Set<string>();
+    return groups.flatMap((g) => g.items).filter((i) => !seen.has(i.id) && seen.add(i.id)).map(({ id, label }) => ({ id, label }));
+  };
+  return { admin: flat(adminGroups), manager: flat(managerGroups), employee: flat([{ items: employeeNav as NavEntry[] }]) };
+}
+
 const superuserGroups: NavGroup[] = buildGroups(true);
 const adminGroups: NavGroup[] = buildGroups(false);
 
@@ -228,6 +243,7 @@ const pageTitle: Record<Page, string> = {
   branding: "Branding",
   holidays: "Org Settings",
   documents: "AI powered Search",
+  "product-tour": "Product Tour",
 };
 
 
@@ -341,6 +357,7 @@ export default function AppShell({
                   return (
                     <button
                       key={id}
+                      data-tour={id}
                       onClick={() => {
                         onNavigate(id as Page);
                         setSidebarOpen(false);
@@ -406,6 +423,8 @@ export default function AppShell({
             </p>
           </div>
 
+          <TourReplayButton hidden={isSuperuser || !userId} />
+
           <div className="relative">
             <button
               onClick={() => setShowNotifications(!showNotifications)}
@@ -452,6 +471,9 @@ export default function AppShell({
 
         <main className="flex-1 overflow-y-auto p-4 lg:p-6">{children}</main>
       </div>
+      {/* Product tour: starts after a fresh sign-in (see markTourPending in App.tsx). Not for the superuser, who builds it. */}
+      {userId && !isSuperuser && <TourLauncher userId={userId} page={currentPage} go={(p) => onNavigate(p as Page)} />}
+      {isSuperuser && <TourPicker currentPage={currentPage} onNavigate={(p) => onNavigate(p as Page)} />}
       {/* Document assistant: managers and admins only (admins once the license is active). */}
       {userId && (isAdmin ? licenseActive === true : role === "manager") && <ChatWidget userId={userId} />}
     </div>

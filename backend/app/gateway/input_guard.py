@@ -18,18 +18,24 @@ What it rejects (HTTP 422, the app's usual error envelope; nothing is silently c
      are allowed in people's names).
 Password and token fields are exempt: a password may legitimately contain < or >.
 
-SQL-looking text such as  '; DROP TABLE x  is NOT blocked: it is stored as plain text and can't do anything, because
-queries never put values into the SQL string.
+SQL injection: the real protection is that every query binds its values as parameters (nothing typed is ever put into
+the SQL text), and that stays the protection. On top of that this guard refuses text that is shaped like an ATTACK -
+a quote followed by a tautology (' OR '1'='1), UNION SELECT, a stacked statement ('; DROP TABLE x), time-based or
+exfiltration functions (SLEEP(5), WAITFOR DELAY, LOAD_FILE, information_schema) - after removing tags, decoding
+&entities; and %encoding and dropping /* comments */, which are the usual ways of hiding one. Words alone are fine:
+"updated the SELECT query" or "dropped the old table" is ordinary work text and is accepted.
 
 Add it in app/main.py BEFORE the other add_middleware lines: the first one added is the innermost, so rate limiting and the
 request id wrap it and CORS headers still reach its error responses:
     from app.gateway.input_guard import InputGuardMiddleware
     app.add_middleware(InputGuardMiddleware)
 """
+import html
 import json
 import re
 import uuid
 from typing import Any, Optional
+from urllib.parse import unquote
 
 MAX_BODY = 5 * 1024 * 1024   # JSON bodies are small; file uploads are multipart and not inspected here
 MAX_DEPTH = 12
@@ -53,6 +59,50 @@ _ACTIVE = re.compile(
     r"|&#x?0*(?:60|3c)\s*;?\s*/?\s*script",                                  # &#60;script
     re.IGNORECASE,
 )
+_Q = r"['\"`]"
+_SQLI = [re.compile(p, re.IGNORECASE) for p in (
+    # a quote that closes the string, then a boolean tautology:  ' OR '1'='1   " or ""="   ') OR ('a'='a   ' AND 1=1
+    _Q + r"\s*\)?\s*\b(?:or|and)\b\s*\(?\s*" + _Q + r"?[\w ]{0,20}" + _Q + r"?\s*(?:=|<>|!=|\blike\b)\s*\(?\s*" + _Q + r"?\w{0,20}",
+    # tautologies without a quote:  OR 1=1   AND 2 = 2   OR 'a'='a'
+    r"\b(?:or|and)\s+(\d{1,6})\s*=\s*\1\b",
+    r"\b(?:or|and)\s+(['\"`])\w{0,10}\1\s*=\s*\1\w{0,10}\1",
+    # UNION-based extraction
+    r"\bunion\b(?:\s+all|\s+distinct)?\s+select\b",
+    # stacked statements:  ; DROP TABLE x   ; DELETE FROM x   ; UPDATE x SET   ; EXEC(...)   ; SELECT a FROM b
+    r";\s*(?:drop\s+(?:table|database|schema|index|view|user)\b|truncate\s+table\b|delete\s+from\b|insert\s+into\b"
+    r"|update\s+[\w.`\"\[\]]+\s+set\b|alter\s+(?:table|user)\b|create\s+(?:table|user|database)\b|exec(?:ute)?\s*[\s(]\s*\w"
+    r"|shutdown\b|grant\s+\w+|select\s+[\w*(][^;]{0,60}\bfrom\b)",
+    # time-based / blind / out-of-band / schema discovery
+    r"\b(?:or|and)\s*\(?\s*(?:sleep|benchmark|pg_sleep|randomblob)\s*\(",
+    r"['\";`]\s*(?:sleep|benchmark|pg_sleep)\s*\(\s*\d",
+    r"\bwaitfor\s+delay\b", r"\bxp_cmdshell\b", r"\bload_file\s*\(", r"\binto\s+(?:out|dump)file\b",
+    r"\binformation_schema\b", r"\b(?:extractvalue|updatexml)\s*\(", r"\b(?:or|and)\s*\(\s*select\b",
+    # a quote followed by a SQL comment at the very end:  admin'--   ' or 1=1 #
+    _Q + r"\s*\)?\s*(?:--|#)\s*$",
+)]
+_TAGS = re.compile(r"<[^>]{0,2000}>")
+_BLOCK_COMMENT = re.compile(r"/\*.{0,200}?\*/", re.DOTALL)
+_MYSQL_EXEC_COMMENT = re.compile(r"/\*!\d{0,6}(.{0,200}?)\*/", re.DOTALL)  # /*!50000 OR */ is EXECUTED by MySQL: keep what is inside
+
+
+def _sql_views(text: str) -> list[str]:
+    """The text as an attacker would hide it: tags removed (as a space and as nothing, so 'O<b>R</b>' still reads OR),
+    &entities; decoded, %27-style escapes decoded, /* comments */ dropped, whitespace collapsed."""
+    if not any(c in text for c in "<&%") and "/*" not in text:
+        return [text]
+    views = []
+    for tag_repl in (" ", ""):
+        t = html.unescape(_TAGS.sub(tag_repl, text)).replace("\xa0", " ")
+        if "%" in t:
+            t = unquote(t)
+        views.append(re.sub(r"\s+", " ", _BLOCK_COMMENT.sub(" ", _MYSQL_EXEC_COMMENT.sub(r" \1 ", t))))
+    return views
+
+
+def sql_injection_looks_like(text: str) -> bool:
+    return any(p.search(v) for v in _sql_views(text) for p in _SQLI)
+
+
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _STRICT = re.compile(r"[<>\r\n]")
 
@@ -118,9 +168,14 @@ def check_fields(path: str, method: str, data: Any) -> Optional[str]:
     return None
 
 
+_LABELS = {"employee_comment": "Weekly summary", "manager_comment": "Manager comment", "comment": "Comment"}
+
+
 def _label(key: Optional[str]) -> str:
     if not key:
         return "The request"
+    if key in _LABELS:
+        return _LABELS[key]
     words = key.replace("_", " ").strip()
     return words[:1].upper() + words[1:]
 
@@ -136,6 +191,8 @@ def check_text(key: Optional[str], value: str) -> Optional[str]:
         return f"{_label(key)} contains characters that aren't allowed."
     if _ACTIVE.search(value):
         return f"{_label(key)} can't contain scripts or HTML code."
+    if sql_injection_looks_like(value):
+        return f"{_label(key)} can't contain SQL commands or injection patterns."
     if key in STRICT_KEYS and _STRICT.search(value):
         return f"{_label(key)} can't contain the characters < or > or line breaks."
     return None

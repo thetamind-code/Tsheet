@@ -41,6 +41,11 @@ from app.services import mailer
 
 logger = logging.getLogger("tsheet.auth")
 
+# A refresh token that was already rotated away and shows up again is either a second tab racing the first (harmless)
+# or a stolen copy (not). A replay this soon after the rotation is treated as the race; later than this it is reuse and
+# the whole session is ended.
+REUSE_GRACE_SECONDS = 15
+
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -87,7 +92,13 @@ def _issue_token_pair(db: Database, user: dict, *, require_seat: bool = True, se
         raise UnauthorizedError("This account has been disabled. Contact your administrator.")
     if require_seat:
         _require_license_seat(db, user)
-    session_id = session_id or new_uuid()  # a fresh sign-in; a refresh keeps the one it came from
+    if session_id is None:
+        # A fresh sign-in (password, Google, Microsoft, Apple, registration): only ONE session may be active per person,
+        # so every earlier session of this account is ended here. A refresh passes its own session_id and is not
+        # affected. This sits after the checks above on purpose: a failed sign-in (wrong password, no license seat,
+        # disabled account) never gets this far, so nobody can sign another person out by guessing.
+        auth_repo.revoke_all_refresh_tokens_for_user(db, user["id"])
+        session_id = new_uuid()
     access_token = create_access_token(user["id"], user["role"], session_id)
     refresh_token = generate_refresh_token()
     auth_repo.store_refresh_token(
@@ -131,10 +142,38 @@ def login(db: Database, *, email: str, password: str) -> TokenPair:
     return _issue_token_pair(db, user)
 
 
+def _as_utc(value) -> datetime:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _on_revoked_token_presented(db: Database, stored: dict) -> None:
+    """A refresh token that is already revoked was presented. If its sign-in is already over (logout, 'End session', a newer
+    sign-in, password reset) that is just a stale browser: nothing to do. If the sign-in is STILL live, the token was
+    rotated away and someone is using the old copy: that is reuse, so end the whole session (the real user and whoever has
+    the copy are both signed out). A replay within REUSE_GRACE_SECONDS of the rotation is a second tab, not reuse."""
+    session_id = stored.get("session_id") or stored["id"]
+    if not auth_repo.session_is_live(db, session_id):
+        return
+    last = auth_repo.session_last_issued(db, session_id)
+    if last is not None and (datetime.now(timezone.utc) - _as_utc(last)).total_seconds() <= REUSE_GRACE_SECONDS:
+        return
+    auth_repo.revoke_session(db, session_id)
+    db.commit()  # the request is about to fail with a 401, and a failed request rolls back: persist the revocation first
+    logger.warning("Refresh-token reuse detected: session %s of user %s was ended.", session_id, stored.get("user_id"))
+    raise UnauthorizedError("Your session was ended for security reasons. Please sign in again.")
+
+
 def refresh(db: Database, *, refresh_token: str) -> TokenPair:
     token_hash = hash_refresh_token(refresh_token)
-    stored = auth_repo.get_refresh_token(db, token_hash)
+    stored = auth_repo.get_refresh_token_any(db, token_hash)
     if not stored:
+        raise UnauthorizedError("Invalid or expired refresh token.")
+    if stored["revoked"]:
+        _on_revoked_token_presented(db, stored)  # raises when this is reuse
         raise UnauthorizedError("Invalid or expired refresh token.")
 
     expires_at = stored["expires_at"]
