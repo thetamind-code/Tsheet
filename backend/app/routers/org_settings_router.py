@@ -64,6 +64,7 @@ def get_settings(org_id: str, year: int = Query(default_factory=lambda: date.tod
                  db: Database = Depends(get_db)):
     org = _org(db, org_id)
     st = _settings(db, org_id)
+    fx_service.warm()  # start loading the exchange-rate table now, so the page's /fx-rate request finds it ready
     return {"organization_id": org["id"], "organization_name": org["name"], "country": st.get("country_code"),
             "currency": st.get("currency"), "idle_timeout_minutes": st.get("idle_timeout_minutes"), "countries": supported_countries(), "currencies": CURRENCIES,
             "year": year, "holidays": _holidays(db, org_id, year)}
