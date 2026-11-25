@@ -298,7 +298,7 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
             <span />
           )}
           <p className="text-xs text-ink-faint">
-            © {new Date().getFullYear()} Tsheet. Questions?{" "}
+            © {new Date().getFullYear()} THETAMIND LABS. Questions?{" "}
             <a href={`mailto:${HOMEPAGE_CONTACT_EMAIL}`} className="underline hover:text-ink-soft">
               {HOMEPAGE_CONTACT_EMAIL}
             </a>
