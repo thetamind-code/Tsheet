@@ -441,6 +441,35 @@ async function uploadFile<T>(path: string, form: FormData, _retried = false): Pr
   return data as T;
 }
 
+// ------------------------------------------------- Home page gallery API ---
+export interface GalleryItem {
+  id: string; position: number; label: string; alt: string; frame: "browser" | "phone";
+  enabled: boolean; content_type: string; version: string;
+  /** Relative to API_BASE; carries ?v= so a replaced file is never served from cache. */
+  url: string;
+}
+export const homepageApi = {
+  /** Public: what the landing page shows. Empty means "use the built-in placeholders". */
+  publicList: () => request<GalleryItem[]>("/public/homepage-gallery", { skipAuth: true }),
+  /** Superuser: everything, including switched-off images. */
+  list: () => request<GalleryItem[]>("/homepage-gallery"),
+  create: (file: File, meta: { label: string; alt: string; frame: "browser" | "phone"; enabled: boolean }) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("label", meta.label); form.append("alt", meta.alt); form.append("frame", meta.frame); form.append("enabled", String(meta.enabled));
+    return uploadFile<GalleryItem>("/homepage-gallery", form);
+  },
+  update: (id: string, meta: { label: string; alt: string; frame: "browser" | "phone"; enabled: boolean }) =>
+    request<GalleryItem>(`/homepage-gallery/${id}`, { method: "PUT", body: meta }),
+  replaceFile: (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return uploadFile<GalleryItem>(`/homepage-gallery/${id}/file`, form);
+  },
+  setOrder: (ids: string[]) => request<GalleryItem[]>("/homepage-gallery/order", { method: "PUT", body: { ids } }),
+  remove: (id: string) => request<void>(`/homepage-gallery/${id}`, { method: "DELETE" }),
+};
+
 export const brandingApi = {
   /** Public — no auth needed; called before sign-in too (login/forgot/reset
    *  screens all show the org's current logo). */

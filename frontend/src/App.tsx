@@ -5,6 +5,7 @@ import ForgotPasswordScreen from "./components/ForgotPasswordScreen";
 import ResetPasswordScreen from "./components/ResetPasswordScreen";
 import AppShell, { tourTargets } from "./components/AppShell";
 import TourBuilderPage from "./components/TourBuilderPage";
+import HomepageGalleryPage from "./components/HomepageGalleryPage";
 import EmployeeDashboard from "./components/EmployeeDashboard";
 import MyTimesheet from "./components/MyTimesheet";
 import ProjectUtilizationView from "./components/ProjectUtilizationView";
@@ -74,7 +75,8 @@ type Page =
   | "branding"
   | "holidays"
   | "documents"
-  | "product-tour";
+  | "product-tour"
+  | "homepage-gallery";
 
 /** Superuser (who can reach the four superuser-only pages — Pricing,
  * Assign Role, Project Assignment, Activation Codes) requires BOTH the
@@ -388,7 +390,7 @@ export default function App() {
   // While locked, only the superuser keeps the Product Management pages (that's
   // how a license gets bought/activated); a plain admin waits on the Console.
   const lockedPageAllowed = (p: Page) =>
-    p === "activation-codes" || p === "pricing" || (isSuperuser(currentUser) && (p === "organizations" || p === "user-sessions" || p === "feature-management" || p === "branding" || p === "holidays" || p === "product-tour"));
+    p === "activation-codes" || p === "pricing" || (isSuperuser(currentUser) && (p === "organizations" || p === "user-sessions" || p === "feature-management" || p === "branding" || p === "holidays" || p === "product-tour" || p === "homepage-gallery"));
 
   function renderPage() {
     // A page whose module is switched off for this organization (reached by a stale link, say).
@@ -478,6 +480,7 @@ export default function App() {
         }} managerId={currentUser.id} />;
       if (page === "documents" && isAdmin(currentUser)) return <DocumentsPage isSuperuser={isSuperuser(currentUser)} />;
       if (page === "holidays" && isAdmin(currentUser)) return <OrgSettingsPage isSuperuser={isSuperuser(currentUser)} />;
+      if (page === "homepage-gallery" && isSuperuser(currentUser)) return <HomepageGalleryPage />;
       if (page === "product-tour" && isSuperuser(currentUser)) return <TourBuilderPage targets={tourTargets()} onNavigate={(p) => setPage(p as Page)} />;
       if (page === "user-sessions" && isSuperuser(currentUser)) return <UserSessionsPage currentUserId={currentUser.id} />;
       if (page === "branding") return isSuperuser(currentUser) ? <BrandingPage /> : <ManagerDashboard onReview={handleReview} onOpenMyTimesheet={(week) => {

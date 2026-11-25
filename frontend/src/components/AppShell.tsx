@@ -56,7 +56,8 @@ type Page =
   | "branding"
   | "holidays"
   | "documents"
-  | "product-tour";
+  | "product-tour"
+  | "homepage-gallery";
 
 interface AppShellProps {
   role: "employee" | "manager";
@@ -125,6 +126,7 @@ const SU = {
   license: { id: "pricing", label: "Buy License", icon: TagIcon },
   activation: { id: "activation-codes", label: "Product and User Activation", icon: ShieldIcon },
   tour: { id: "product-tour", label: "Product Tour", icon: CheckCircleIcon },
+  gallery: { id: "homepage-gallery", label: "Home Page Gallery", icon: FolderIcon },
   sessions: { id: "user-sessions", label: "User Session Management", icon: ShieldIcon },
   features: { id: "feature-management", label: "Feature Management", icon: CheckCircleIcon },
   branding: { id: "branding", label: "Branding", icon: TagIcon },
@@ -163,7 +165,7 @@ function buildGroups(superuser: boolean): NavGroup[] {
     { heading: "Org setup", items: [SU.holidays, SU.connectors, SU.notifications, ...(superuser ? [] : [SU.organizations])] },
   ];
   if (superuser) {
-    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.sessions, SU.features, SU.branding, SU.tour] });
+    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.sessions, SU.features, SU.branding, SU.gallery, SU.tour] });
   }
   groups.push(
     { heading: "People", items: superuser
@@ -244,6 +246,7 @@ const pageTitle: Record<Page, string> = {
   holidays: "Org Settings",
   documents: "AI powered Search",
   "product-tour": "Product Tour",
+  "homepage-gallery": "Home Page Gallery",
 };
 
 

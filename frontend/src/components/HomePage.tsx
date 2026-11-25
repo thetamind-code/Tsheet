@@ -7,9 +7,10 @@
 //
 // Screenshots are NOT hardcoded here — see lib/homepageConfig.ts for how
 // to point this page at real captures of the app later.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircleIcon, ChartIcon, ClockIcon, ShieldIcon } from "../lib/ui";
-import { HOMEPAGE_CONTACT_EMAIL, HOMEPAGE_SCREENSHOTS } from "../lib/homepageConfig";
+import { HOMEPAGE_CONTACT_EMAIL } from "../lib/homepageConfig";
+import { useHomepageGallery } from "../lib/useHomepageGallery";
 import { Logo } from "../lib/branding";
 import { useCompanyLogo } from "../lib/useCompanyLogo";
 
@@ -105,28 +106,38 @@ function ScreenshotFrame({ src, alt, frame = "browser" }: { src: string; alt: st
 
 export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
   const companyLogoSrc = useCompanyLogo();
+  const gallery = useHomepageGallery();
+  const hasPhone = gallery.some((s) => s.frame === "phone");
+  const hasWeb = gallery.some((s) => s.frame !== "phone");
+  // Web and Mobile are separate groups of tabs (shown with a switch when both exist).
+  const [view, setView] = useState<"web" | "phone">("web");
+  const group = gallery.filter((s) => (view === "phone") === (s.frame === "phone"));
+  const shots = group.length ? group : gallery;
   const [activeShot, setActiveShot] = useState(0);
-  const current = HOMEPAGE_SCREENSHOTS[activeShot];
+  useEffect(() => { setActiveShot(0); }, [view, gallery]);
+  const current = shots[Math.min(activeShot, shots.length - 1)];
+  const hero = gallery.find((s) => s.frame !== "phone") ?? gallery[0];
 
   return (
     <div className="min-h-screen bg-paper [&_button]:cursor-pointer [&_button:disabled]:cursor-not-allowed">
       {/* Nav */}
-      <header className="sticky top-0 z-30 bg-paper/90 backdrop-blur border-b border-line">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          {/* The App Logo from Branding */}
-          <Logo height={36} />
-          <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-ink-soft">
-            <a href="#features" className="hover:text-ink transition-colors">Features</a>
-            <a href="#how-it-works" className="hover:text-ink transition-colors">How it works</a>
-            <a href="#screenshots" className="hover:text-ink transition-colors">Product tour</a>
+      <header className="sticky top-0 z-30 bg-sidebar border-b border-sidebar-line">
+        <div className="max-w-6xl mx-auto px-6 h-[76px] md:h-[108px] flex items-center justify-between">
+          {/* The App Logo from Branding: large on desktop (like the reference), a smaller one on phones. */}
+          <span className="hidden md:block"><Logo height={72} chip={false} /></span>
+          <span className="md:hidden"><Logo height={44} chip={false} /></span>
+          <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-sidebar-fg-muted">
+            <a href="#features" className="hover:text-white transition-colors">Features</a>
+            <a href="#how-it-works" className="hover:text-white transition-colors">How it works</a>
+            <a href="#screenshots" className="hover:text-white transition-colors">Product tour</a>
           </nav>
           <div className="flex items-center gap-3">
-            <button onClick={onLogin} className="text-sm font-medium text-ink-soft hover:text-ink transition-colors">
+            <button onClick={onLogin} className="text-sm font-medium text-sidebar-fg-muted hover:text-white transition-colors">
               Log in
             </button>
             <button
               onClick={onTryForFree}
-              className="h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary-hover transition-colors"
+              className="h-9 px-4 rounded-md bg-brass text-sidebar text-sm font-semibold hover:bg-brass-hover transition-colors"
             >
               Try for free
             </button>
@@ -160,7 +171,7 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
             </a>
           </div>
         </div>
-        <ScreenshotFrame src={HOMEPAGE_SCREENSHOTS[0].src} alt={HOMEPAGE_SCREENSHOTS[0].alt} />
+        <ScreenshotFrame src={hero.src} alt={hero.alt} />
       </section>
 
       {/* Features */}
@@ -217,8 +228,24 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
               A quick look at the screens your team will use every day.
             </p>
           </div>
+          {hasPhone && hasWeb && (
+            <div className="inline-flex gap-1 p-1 rounded-lg bg-sidebar-active/50 mb-4" role="group" aria-label="Show web or mobile screens">
+              {(["web", "phone"] as const).map((v) => (
+                <button
+                  key={v}
+                  onClick={() => setView(v)}
+                  aria-pressed={view === v}
+                  className={`h-8 px-4 rounded-md text-sm font-medium transition-colors ${
+                    view === v ? "bg-sidebar text-white" : "text-sidebar-fg-muted hover:text-white"
+                  }`}
+                >
+                  {v === "web" ? "Web" : "Mobile"}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex flex-wrap gap-2 mb-6">
-            {HOMEPAGE_SCREENSHOTS.map((shot, i) => (
+            {shots.map((shot, i) => (
               <button
                 key={shot.label}
                 onClick={() => setActiveShot(i)}
@@ -232,7 +259,7 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
               </button>
             ))}
           </div>
-          <ScreenshotFrame src={current.src} alt={current.alt} frame={current.frame} />
+          <ScreenshotFrame key={current.src} src={current.src} alt={current.alt} frame={current.frame} />
         </div>
       </section>
 
@@ -254,11 +281,18 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
 
       {/* Footer */}
       <footer className="border-t border-line">
-        <div className="max-w-6xl mx-auto px-6 py-8 flex flex-wrap items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-6 py-8 md:py-10 flex flex-wrap items-center justify-between gap-4">
           {companyLogoSrc ? (
             <div className="flex items-center gap-2.5">
-              <span className="text-xs text-ink-faint">Powered by</span>
-              <img src={companyLogoSrc} alt="Company logo" className="h-6 w-auto" />
+              <span className="text-sm text-ink-faint">Powered by</span>
+              {/* The logo file has a pale green-grey background (about #E9EEE6). Brightening pushes it to white and
+                  "multiply" then shows the page colour through it, so it blends in; the navy lettering stays dark. */}
+              <img
+                src={companyLogoSrc}
+                alt="Company logo"
+                className="h-[50px] md:h-20 w-auto"
+                style={{ filter: "brightness(1.11)", mixBlendMode: "multiply" }}
+              />
             </div>
           ) : (
             <span />
