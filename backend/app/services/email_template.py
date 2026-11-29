@@ -2,7 +2,7 @@
 built with inline styles and tables so it renders the same in Gmail, Outlook and Apple Mail."""
 from html import escape
 
-from app.core.config import settings
+from app.services.app_link import get_app_url
 
 PAPER, SURFACE, INK, INK_SOFT = "#F4F5F1", "#FFFFFF", "#16213A", "#5B6579"
 PRIMARY, PRIMARY_SOFT, BRASS, LINE = "#23345A", "#EBEEF4", "#7F5923", "#E1E3DC"
@@ -53,7 +53,7 @@ def wrap(title: str, content_html: str, *, button: tuple[str, str] | None = None
 def simple(title: str, message: str) -> str:
     """Themed version of a plain notification message."""
     paras = "".join(_p(line) for line in message.split("\n") if line.strip())
-    return wrap(title, paras, button=("Open Tsheet", settings.FRONTEND_URL))
+    return wrap(title, paras, button=("Open Tsheet", get_app_url()))
 
 
 def overdue_digest(manager_name: str, people: list[dict]) -> str:
@@ -67,4 +67,4 @@ def overdue_digest(manager_name: str, people: list[dict]) -> str:
         + table(["Employee", "Overdue week(s)", "Overdue for"], rows, right=(2,))
         + _p("Please follow up with them.")
     )
-    return wrap("Overdue timesheets in your team", content, button=("Open Tsheet", settings.FRONTEND_URL))
+    return wrap("Overdue timesheets in your team", content, button=("Open Tsheet", get_app_url()))

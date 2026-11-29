@@ -1,5 +1,7 @@
 """Admin endpoints for the "From" identity of notification emails. An organization's admin edits their own
 organization's sender; the superuser edits the global default or any one organization."""
+import smtplib
+import socket
 from typing import Optional
 
 from fastapi import APIRouter, Depends
@@ -41,6 +43,20 @@ def _out(db: Database, user: dict, scope: str, name: str) -> EmailSenderOut:
         from_name=(row or {}).get("from_name", ""), from_email=(row or {}).get("from_email", ""), reply_to=(row or {}).get("reply_to"),
         effective=EffectiveSender(**eff), can_change_scope=is_superuser(user), delivery_configured=bool(settings.SMTP_HOST),
     )
+
+
+def _explain(e: Exception, from_email: str) -> str:
+    """A plain-words reason for a failed send (never includes the server's reply, which can echo credentials)."""
+    if isinstance(e, smtplib.SMTPAuthenticationError):
+        return ("The mail server refused the SMTP login: the username or password (SMTP_USER / SMTP_PASSWORD in the server's .env) is wrong, "
+                "or your provider needs an app-specific password or SMTP access switched on. Fix the credentials and restart the backend; the From address isn't the problem.")
+    if isinstance(e, (smtplib.SMTPSenderRefused, smtplib.SMTPRecipientsRefused)):
+        return f"The mail server refused the message. Your provider may not allow sending as {from_email}; use an address on a domain it has verified."
+    if isinstance(e, smtplib.SMTPNotSupportedError):
+        return "The mail server doesn't support this connection type. Check SMTP_PORT and SMTP_USE_TLS (587 uses STARTTLS, 465 uses SSL)."
+    if isinstance(e, (smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected, ConnectionError, socket.gaierror, TimeoutError, socket.timeout)):
+        return "Couldn't reach the mail server. Check SMTP_HOST and SMTP_PORT in the server's .env, and that the server allows outbound mail."
+    return f"The test email couldn't be sent ({e.__class__.__name__}). Check the SMTP settings in the server's .env."
 
 
 @router.get("", response_model=EmailSenderOut)
@@ -85,5 +101,5 @@ def send_test(scope: Optional[str] = None, user: dict = Depends(require_admin), 
             from_name=eff["from_name"], from_email=eff["from_email"], reply_to=eff["reply_to"], use_org_sender=False,
         )
     except Exception as e:
-        raise AppError(f"The test email couldn't be sent: {e.__class__.__name__}. Check the SMTP settings, and that your mail provider may send as {eff['from_email']}.", code="EMAIL_SEND_FAILED", status_code=502)
+        raise AppError(_explain(e, eff["from_email"]), code="EMAIL_SEND_FAILED", status_code=502)
     return TestEmailOut(sent_to=user["email"], delivered=bool(settings.SMTP_HOST))

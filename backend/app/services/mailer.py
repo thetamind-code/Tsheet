@@ -73,8 +73,11 @@ def send_email(
     if html_body:
         message.add_alternative(html_body, subtype="html")
 
-    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as smtp:
-        if settings.SMTP_USE_TLS:
+    # Port 465 is "implicit SSL" (the connection is encrypted from the start); other ports use plain SMTP + STARTTLS.
+    implicit_ssl = int(settings.SMTP_PORT) == 465
+    smtp_cls = smtplib.SMTP_SSL if implicit_ssl else smtplib.SMTP
+    with smtp_cls(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as smtp:
+        if settings.SMTP_USE_TLS and not implicit_ssl:
             smtp.starttls()
         if settings.SMTP_USER:
             smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
