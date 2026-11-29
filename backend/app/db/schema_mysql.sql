@@ -9,7 +9,7 @@
 -- needed to back the frontend's review workflow.
 -- ============================================================================
 
-SET FOREIGN_KEY_CHECKS = 0;
+SET FOREIGN_KEY_CHECKS=0;
 
 DROP TABLE IF EXISTS connector_runs;
 DROP TABLE IF EXISTS connectors;

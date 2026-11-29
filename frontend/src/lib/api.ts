@@ -470,6 +470,27 @@ export const homepageApi = {
   remove: (id: string) => request<void>(`/homepage-gallery/${id}`, { method: "DELETE" }),
 };
 
+// -------------------------------------------------- Product Settings API ---
+export interface ProductLink { label: string; href: string; enabled: boolean; new_tab: boolean }
+export interface ProductSettings {
+  contact_email: string; header_links: ProductLink[]; footer_links: ProductLink[];
+  login_label: string; cta_label: string; web_tab_label: string; mobile_tab_label: string; gallery_title: string;
+}
+export interface ProductSettingsOut { settings: ProductSettings; logos: { header: string | null; footer: string | null } }
+export const productSettingsApi = {
+  /** Public: what the landing page uses (works before sign-in). */
+  publicGet: () => request<ProductSettingsOut>("/public/product-settings", { skipAuth: true }),
+  /** Superuser only - every change, including the contact email. */
+  get: () => request<ProductSettingsOut>("/product-settings"),
+  save: (s: ProductSettings) => request<ProductSettingsOut>("/product-settings", { method: "PUT", body: s }),
+  uploadLogo: (slot: "header" | "footer", file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return uploadFile<ProductSettingsOut>(`/product-settings/logo/${slot}`, form);
+  },
+  removeLogo: (slot: "header" | "footer") => request<ProductSettingsOut>(`/product-settings/logo/${slot}`, { method: "DELETE" }),
+};
+
 export const brandingApi = {
   /** Public — no auth needed; called before sign-in too (login/forgot/reset
    *  screens all show the org's current logo). */
@@ -785,6 +806,21 @@ export const notificationSettingsApi = {
     request<NotificationSettings>(`/notification-settings/${typeKey}`, { method: "DELETE", query: { scope } }),
   runChecks: (opts: { type_key?: string; scope?: string; force?: boolean } = {}) =>
     request<{ created: Record<string, number> }>("/notification-settings/run-checks", { method: "POST", query: { type_key: opts.type_key, scope: opts.scope, force: opts.force ? true : undefined } }),
+};
+
+// ----------------------------------------------- Notification email sender ---
+export interface EmailSenderOut {
+  scope: string; scope_name: string; customized: boolean;
+  from_name: string; from_email: string; reply_to: string | null;
+  effective: { from_name: string; from_email: string; reply_to: string | null; source: "organization" | "global" | "system" };
+  can_change_scope: boolean; delivery_configured: boolean;
+}
+export const emailSenderApi = {
+  get: (scope?: string) => request<EmailSenderOut>("/email-sender", { query: scope ? { scope } : undefined }),
+  save: (scope: string, body: { from_name: string; from_email: string; reply_to: string | null }) =>
+    request<EmailSenderOut>("/email-sender", { method: "PUT", query: { scope }, body }),
+  reset: (scope: string) => request<EmailSenderOut>("/email-sender", { method: "DELETE", query: { scope } }),
+  sendTest: (scope: string) => request<{ sent_to: string; delivered: boolean }>("/email-sender/test", { method: "POST", query: { scope } }),
 };
 
 // ------------------------------------------------- Conversational insights ---

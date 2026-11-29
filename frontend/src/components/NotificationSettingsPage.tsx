@@ -3,7 +3,7 @@
 // an admin tied to an organization edits that organization.
 import { useEffect, useState } from "react";
 import { Panel } from "../lib/ui";
-import { ApiError, notificationSettingsApi, type NotificationSetting, type NotificationSettings } from "../lib/api";
+import { ApiError, emailSenderApi, notificationSettingsApi, type EmailSenderOut, type NotificationSetting, type NotificationSettings } from "../lib/api";
 
 function Switch({ on, onChange, disabled, label }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
   return (
@@ -54,6 +54,91 @@ function ParamInput({ setting, busy, onSave }: { setting: NotificationSetting; b
         );
       })}
     </div>
+  );
+}
+
+const EMAIL_RE = /^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/;
+const SOURCE_LABEL = { organization: "this organization's sender", global: "the global sender", system: "the server's default sender" } as const;
+
+export function senderProblem(name: string, email: string, replyTo: string): string | null {
+  if (!name.trim()) return "Enter a From name (for example your company name).";
+  if (/[<>"\r\n]/.test(name)) return "The From name can't contain < > or quotes.";
+  if (name.trim().length > 100) return "The From name must be 100 characters or fewer.";
+  if (!EMAIL_RE.test(email.trim())) return "Enter a valid From address (name@company.com).";
+  if (replyTo.trim() && !EMAIL_RE.test(replyTo.trim())) return "Enter a valid Reply-to address, or leave it empty.";
+  return null;
+}
+
+/** Who notification emails come from. An organization's admin sets their own; the superuser sets the global default or any organization's. */
+function EmailSenderPanel({ scope }: { scope: string }) {
+  const [data, setData] = useState<EmailSenderOut | null>(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [replyTo, setReplyTo] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const apply = (d: EmailSenderOut) => {
+    setData(d);
+    setName(d.customized ? d.from_name : d.effective.from_name);
+    setEmail(d.customized ? d.from_email : d.effective.from_email);
+    setReplyTo(d.customized ? d.reply_to ?? "" : d.effective.reply_to ?? "");
+  };
+  useEffect(() => {
+    setData(null); setMsg(null); setLoadError(null);
+    emailSenderApi.get(scope).then(apply).catch((e) => setLoadError(e instanceof ApiError ? e.message : "Couldn't load the email sender."));
+  }, [scope]);
+
+  if (loadError) return <p className="text-sm text-danger">{loadError}</p>;
+  if (!data) return null;
+
+  const problem = senderProblem(name, email, replyTo);
+  const dirty = !data.customized || name.trim() !== data.from_name || email.trim() !== data.from_email || replyTo.trim() !== (data.reply_to ?? "");
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key); setMsg(null);
+    try { await fn(); } catch (e) { setMsg({ ok: false, text: e instanceof ApiError ? e.message : "That didn't work." }); } finally { setBusy(null); }
+  };
+  const save = () => run("save", async () => {
+    apply(await emailSenderApi.save(data.scope, { from_name: name.trim(), from_email: email.trim(), reply_to: replyTo.trim() || null }));
+    setMsg({ ok: true, text: "Saved. Notification emails now use this sender." });
+  });
+  const reset = () => run("reset", async () => { apply(await emailSenderApi.reset(data.scope)); setMsg({ ok: true, text: "Back to the default sender." }); });
+  const test = () => run("test", async () => {
+    const r = await emailSenderApi.sendTest(data.scope);
+    setMsg({ ok: true, text: r.delivered ? `Test email sent to ${r.sent_to}. Check that it arrives (and isn't in spam).` : "Email delivery isn't set up on this server (SMTP_HOST is empty), so the test was only written to the server log." });
+  });
+  const isGlobal = data.scope === "global";
+  const field = "mt-1 w-full h-9 px-2.5 rounded-md border border-line bg-surface text-sm text-ink";
+
+  return (
+    <Panel title="Email sender" subtitle={`Who notification emails come from${isGlobal ? " for every organization without its own sender" : ` in ${data.scope_name}`}.`}>
+      <div className="px-5 py-4 space-y-4">
+        <p className="text-xs text-ink-soft" data-testid="sender-effective">
+          Right now emails use {SOURCE_LABEL[data.effective.source]}: <b>{data.effective.from_name} &lt;{data.effective.from_email}&gt;</b>
+          {data.effective.reply_to ? <>, replies go to <b>{data.effective.reply_to}</b></> : null}.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="block text-xs text-ink-soft"><span>From name</span>
+            <input aria-label="From name" className={field} value={name} maxLength={100} onChange={(e) => { setName(e.target.value); setMsg(null); }} /></label>
+          <label className="block text-xs text-ink-soft"><span>From address</span>
+            <input aria-label="From address" type="email" className={field} value={email} maxLength={254} onChange={(e) => { setEmail(e.target.value); setMsg(null); }} /></label>
+          <label className="block text-xs text-ink-soft"><span>Reply-to address (optional)</span>
+            <input aria-label="Reply-to address" type="email" className={field} value={replyTo} maxLength={254} onChange={(e) => { setReplyTo(e.target.value); setMsg(null); }} /></label>
+        </div>
+        <p className="text-xs text-ink-soft">
+          Your mail provider must be allowed to send as the From address's domain (SPF/DKIM set up), or messages can be rejected or land in spam. Password-reset emails always use the server's own sender.
+        </p>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button type="button" onClick={save} disabled={!!busy || !!problem || !dirty} className="h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-50">{busy === "save" ? "Saving…" : "Save sender"}</button>
+          <button type="button" onClick={test} disabled={!!busy || !data.customized && !data.effective.from_email} title="Email yourself from this sender" className="h-9 px-3 rounded-md border border-line bg-surface text-sm text-ink hover:bg-paper disabled:opacity-50">{busy === "test" ? "Sending…" : "Send test email"}</button>
+          {data.customized && <button type="button" onClick={reset} disabled={!!busy} className="text-xs text-primary hover:text-primary-hover">{isGlobal ? "Use the server's default sender" : "Reset to global default"}</button>}
+          {problem && dirty && <span className="text-xs text-danger">{problem}</span>}
+          {msg && <span role="status" className={`text-sm ${msg.ok ? "text-success" : "text-danger"}`}>{msg.text}</span>}
+        </div>
+        {dirty && data.customized && <p className="text-xs text-ink-soft">Save the changes before sending a test: the test uses the saved sender.</p>}
+      </div>
+    </Panel>
   );
 }
 
@@ -152,6 +237,8 @@ export default function NotificationSettingsPage() {
           Settings marked <b>Customized</b> apply only to this organization; the others follow the global default.
         </p>
       )}
+      <EmailSenderPanel scope={data.scope} />
+
       {error && <p className="text-sm text-danger">{error}</p>}
       {runMsg && <p className="text-sm text-success">{runMsg}</p>}
 

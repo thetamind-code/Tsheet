@@ -9,7 +9,7 @@
 // to point this page at real captures of the app later.
 import { useEffect, useState } from "react";
 import { CheckCircleIcon, ChartIcon, ClockIcon, ShieldIcon } from "../lib/ui";
-import { HOMEPAGE_CONTACT_EMAIL } from "../lib/homepageConfig";
+import { useProductSettings, linkProps } from "../lib/useProductSettings";
 import { useHomepageGallery } from "../lib/useHomepageGallery";
 import { Logo } from "../lib/branding";
 import { useCompanyLogo } from "../lib/useCompanyLogo";
@@ -106,6 +106,8 @@ function ScreenshotFrame({ src, alt, frame = "browser" }: { src: string; alt: st
 
 export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
   const companyLogoSrc = useCompanyLogo();
+  const { settings: ps, headerLogo, footerLogo } = useProductSettings();
+  const footerLogoSrc = footerLogo ?? companyLogoSrc;
   const gallery = useHomepageGallery();
   const hasPhone = gallery.some((s) => s.frame === "phone");
   const hasWeb = gallery.some((s) => s.frame !== "phone");
@@ -124,22 +126,31 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
       <header className="sticky top-0 z-30 bg-sidebar border-b border-sidebar-line">
         <div className="max-w-6xl mx-auto px-6 h-[76px] md:h-[108px] flex items-center justify-between">
           {/* The App Logo from Branding: large on desktop (like the reference), a smaller one on phones. */}
-          <span className="hidden md:block"><Logo height={72} chip={false} /></span>
-          <span className="md:hidden"><Logo height={44} chip={false} /></span>
+          {headerLogo ? (
+            <>
+              <img src={headerLogo} alt="Tsheet" className="hidden md:block h-[72px] w-auto" />
+              <img src={headerLogo} alt="Tsheet" className="md:hidden h-[44px] w-auto" />
+            </>
+          ) : (
+            <>
+              <span className="hidden md:block"><Logo height={72} chip={false} /></span>
+              <span className="md:hidden"><Logo height={44} chip={false} /></span>
+            </>
+          )}
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-sidebar-fg-muted">
-            <a href="#features" className="hover:text-white transition-colors">Features</a>
-            <a href="#how-it-works" className="hover:text-white transition-colors">How it works</a>
-            <a href="#screenshots" className="hover:text-white transition-colors">Product tour</a>
+            {ps.header_links.filter((l) => l.enabled).map((l) => (
+              <a key={`${l.label}-${l.href}`} href={l.href} {...linkProps(l)} className="hover:text-white transition-colors">{l.label}</a>
+            ))}
           </nav>
           <div className="flex items-center gap-3">
             <button onClick={onLogin} className="text-sm font-medium text-sidebar-fg-muted hover:text-white transition-colors">
-              Log in
+              {ps.login_label}
             </button>
             <button
               onClick={onTryForFree}
               className="h-9 px-4 rounded-md bg-brass text-sidebar text-sm font-semibold hover:bg-brass-hover transition-colors"
             >
-              Try for free
+              {ps.cta_label}
             </button>
           </div>
         </div>
@@ -164,7 +175,7 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
               onClick={onTryForFree}
               className="h-11 px-6 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary-hover transition-colors"
             >
-              Try for free
+              {ps.cta_label}
             </button>
             <a href="#how-it-works" className="text-sm font-semibold text-ink hover:text-primary transition-colors">
               See how it works →
@@ -223,7 +234,7 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
       <section id="screenshots" className="bg-sidebar">
         <div className="max-w-6xl mx-auto px-6 py-20">
           <div className="max-w-xl mb-10">
-            <h2 className="text-2xl sm:text-3xl font-semibold text-sidebar-fg mb-3">See Tsheet in action</h2>
+            <h2 className="text-2xl sm:text-3xl font-semibold text-sidebar-fg mb-3">{ps.gallery_title}</h2>
             <p className="text-sidebar-fg-muted leading-relaxed">
               A quick look at the screens your team will use every day.
             </p>
@@ -239,7 +250,7 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
                     view === v ? "bg-sidebar text-white" : "text-sidebar-fg-muted hover:text-white"
                   }`}
                 >
-                  {v === "web" ? "Web" : "Mobile"}
+                  {v === "web" ? ps.web_tab_label : ps.mobile_tab_label}
                 </button>
               ))}
             </div>
@@ -275,20 +286,20 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
           onClick={onTryForFree}
           className="h-11 px-7 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary-hover transition-colors"
         >
-          Try for free
+          {ps.cta_label}
         </button>
       </section>
 
       {/* Footer */}
       <footer className="border-t border-line">
         <div className="max-w-6xl mx-auto px-6 py-8 md:py-10 flex flex-wrap items-center justify-between gap-4">
-          {companyLogoSrc ? (
+          {footerLogoSrc ? (
             <div className="flex items-center gap-2.5">
               <span className="text-sm text-ink-faint">Powered by</span>
               {/* The logo file has a pale green-grey background (about #E9EEE6). Brightening pushes it to white and
                   "multiply" then shows the page colour through it, so it blends in; the navy lettering stays dark. */}
               <img
-                src={companyLogoSrc}
+                src={footerLogoSrc}
                 alt="Company logo"
                 className="h-[50px] md:h-20 w-auto"
                 style={{ filter: "brightness(1.11)", mixBlendMode: "multiply" }}
@@ -297,12 +308,17 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
           ) : (
             <span />
           )}
-          <p className="text-xs text-ink-faint">
-            © {new Date().getFullYear()} THETAMIND LABS. Questions?{" "}
-            <a href={`mailto:${HOMEPAGE_CONTACT_EMAIL}`} className="underline hover:text-ink-soft">
-              {HOMEPAGE_CONTACT_EMAIL}
-            </a>
-          </p>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            {ps.footer_links.filter((l) => l.enabled).map((l) => (
+              <a key={`${l.label}-${l.href}`} href={l.href} {...linkProps(l)} className="text-xs text-ink-faint hover:text-ink-soft">{l.label}</a>
+            ))}
+            <p className="text-xs text-ink-faint">
+              © {new Date().getFullYear()} THETAMIND LABS. Questions?{" "}
+              <a href={`mailto:${ps.contact_email}`} className="underline hover:text-ink-soft">
+                {ps.contact_email}
+              </a>
+            </p>
+          </div>
         </div>
       </footer>
     </div>

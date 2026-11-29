@@ -250,6 +250,7 @@ def request_password_reset(db: Database, *, email: str) -> None:
             to_email=user["email"],
             subject=f"Reset your {settings.APP_NAME} password",
             text_body=text_body,
+            use_org_sender=False,  # system mail: always from the server's own sender
         )
     except Exception:
         # A broken/misconfigured SMTP server is an ops problem, not the

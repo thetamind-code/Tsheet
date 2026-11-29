@@ -21,6 +21,7 @@ const features = [
 export default function LoginScreen({ onLogin, onForgotPassword, onHome, initialError }: LoginScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError ?? null);
 
@@ -77,7 +78,7 @@ export default function LoginScreen({ onLogin, onForgotPassword, onHome, initial
             <button type="button" onClick={onHome} title="Back to the home page" aria-label="Back to the home page" className="cursor-pointer rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"><Logo height={55} chip={false} /></button>
           </div>
           <h1 className="text-4xl font-semibold text-sidebar-fg leading-tight mb-4 max-w-md">
-            Tsheet — Unlock More Value.
+            Tsheet - Unlock More Value
           </h1>
           <p className="text-sidebar-fg-muted text-base leading-relaxed max-w-sm">
             Log hours, route approvals, and see where every hour on a project
@@ -170,15 +171,31 @@ export default function LoginScreen({ onLogin, onForgotPassword, onHome, initial
               </div>
               <div>
                 <label className="block text-xs font-medium text-ink-soft mb-1.5">Password</label>
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && submit()}
-                  className="w-full h-10 px-3 rounded-md border border-line text-sm text-ink bg-surface focus:outline-none focus:border-primary transition-all"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && submit()}
+                    className="w-full h-10 pl-3 pr-10 rounded-md border border-line text-sm text-ink bg-surface focus:outline-none focus:border-primary transition-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    title={showPassword ? "Hide password" : "Show password"}
+                    className="absolute inset-y-0 right-0 w-10 flex items-center justify-center text-ink-soft hover:text-ink focus:outline-none focus-visible:text-primary"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                      <circle cx="12" cy="12" r="3" />
+                      {showPassword && <path d="M4 4l16 16" />}
+                    </svg>
+                  </button>
+                </div>
               </div>
             </div>
 

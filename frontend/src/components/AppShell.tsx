@@ -57,7 +57,8 @@ type Page =
   | "holidays"
   | "documents"
   | "product-tour"
-  | "homepage-gallery";
+  | "homepage-gallery"
+  | "product-settings";
 
 interface AppShellProps {
   role: "employee" | "manager";
@@ -119,6 +120,16 @@ type NavGroup = { heading?: string; items: NavEntry[] };
 
 // Superuser sidebar, in sections. Names here are the superuser-facing labels
 // (regular managers/employees keep the standard ones above).
+// A small gear for the Product Settings menu (the shared icon set has none).
+function GearIcon({ size = 20, className }: { size?: number; className?: string }) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" />
+    </svg>
+  );
+}
+
 const SU = {
   console: { id: "dashboard", label: "Admin Console", icon: ShieldIcon },
   approvals: { id: "approvals", label: "Approvals", icon: CheckCircleIcon },
@@ -126,6 +137,7 @@ const SU = {
   license: { id: "pricing", label: "Buy License", icon: TagIcon },
   activation: { id: "activation-codes", label: "Product and User Activation", icon: ShieldIcon },
   tour: { id: "product-tour", label: "Product Tour", icon: CheckCircleIcon },
+  settings: { id: "product-settings", label: "Product Settings", icon: GearIcon },
   gallery: { id: "homepage-gallery", label: "Home Page Gallery", icon: FolderIcon },
   sessions: { id: "user-sessions", label: "User Session Management", icon: ShieldIcon },
   features: { id: "feature-management", label: "Feature Management", icon: CheckCircleIcon },
@@ -165,7 +177,7 @@ function buildGroups(superuser: boolean): NavGroup[] {
     { heading: "Org setup", items: [SU.holidays, SU.connectors, SU.notifications, ...(superuser ? [] : [SU.organizations])] },
   ];
   if (superuser) {
-    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.sessions, SU.features, SU.branding, SU.gallery, SU.tour] });
+    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.sessions, SU.features, SU.branding, SU.settings, SU.gallery, SU.tour] });
   }
   groups.push(
     { heading: "People", items: superuser
@@ -247,6 +259,7 @@ const pageTitle: Record<Page, string> = {
   documents: "AI powered Search",
   "product-tour": "Product Tour",
   "homepage-gallery": "Home Page Gallery",
+  "product-settings": "Product Settings",
 };
 
 

@@ -474,7 +474,7 @@ export default function AssignRolePage({ canGrantAdmin = false }: { canGrantAdmi
                           </button>
                         ))}
                       {u.role === "admin" && !canGrantAdmin && (
-                        <span className="text-[11px] text-ink-faint">Contact Product Administrator can update the Organization Administrator details</span>
+                        <span className="text-[11px] text-ink-faint">Contact Product Admin(contact@thetamindlabs.com) to update details</span>
                       )}
                       {(canGrantAdmin || u.role !== "admin") && (
                         <button
