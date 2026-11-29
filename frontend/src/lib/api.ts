@@ -473,7 +473,7 @@ export const homepageApi = {
 // -------------------------------------------------- Product Settings API ---
 export interface ProductLink { label: string; href: string; enabled: boolean; new_tab: boolean }
 export interface ProductSettings {
-  contact_email: string; header_links: ProductLink[]; footer_links: ProductLink[];
+  contact_email: string; app_url: string; header_links: ProductLink[]; footer_links: ProductLink[];
   login_label: string; cta_label: string; web_tab_label: string; mobile_tab_label: string; gallery_title: string;
 }
 export interface ProductSettingsOut { settings: ProductSettings; logos: { header: string | null; footer: string | null } }

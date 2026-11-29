@@ -49,8 +49,14 @@ DEFAULT_HEADER_LINKS = [
 ]
 
 
+DEFAULT_APP_URL = "https://tsheet.thetamindlabs.com"
+# https only (http is allowed just for a local dev server); a bare address, no login details, no spaces.
+_APP_URL = re.compile(r"^(https://[A-Za-z0-9.\-]+(:\d{1,5})?|http://(localhost|127\.0\.0\.1)(:\d{1,5})?)(/[^\s<>\"'@?#]*)?$", re.I)
+
+
 class ProductSettings(BaseModel):
     contact_email: str = "contact@thetamindlabs.com"
+    app_url: str = DEFAULT_APP_URL
     header_links: list[NavLink] = Field(default_factory=lambda: [NavLink(**l) for l in DEFAULT_HEADER_LINKS], max_length=8)
     footer_links: list[NavLink] = Field(default_factory=list, max_length=8)
     login_label: str = "Log in"
@@ -58,6 +64,14 @@ class ProductSettings(BaseModel):
     web_tab_label: str = "Web"
     mobile_tab_label: str = "Mobile"
     gallery_title: str = "See Tsheet in action"
+
+    @field_validator("app_url")
+    @classmethod
+    def _app_url(cls, v):
+        v = (v or "").strip().rstrip("/")
+        if len(v) > 200 or not _APP_URL.match(v):
+            raise ValueError("Enter the application address, for example https://tsheet.yourcompany.com")
+        return v
 
     @field_validator("contact_email")
     @classmethod

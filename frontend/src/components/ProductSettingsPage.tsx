@@ -6,12 +6,16 @@ import { textProblem } from "../lib/inputGuard";
 const EMAIL_RE = /^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/;
 // Same rule as the server: anchors, paths, http(s), mailto, tel. Never javascript: or data:.
 const HREF_RE = /^(#[\w-]{1,60}|\/(?!\/)[^\s<>"']{0,280}|https?:\/\/[^\s<>"']{3,290}|mailto:[^\s<>"']{3,200}|tel:[+\d\-\s()]{3,30})$/i;
+// Same rule as the server: https (http only for a local dev server), no login details, no spaces or query.
+const APP_URL_RE = /^(https:\/\/[A-Za-z0-9.\-]+(:\d{1,5})?|http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?)(\/[^\s<>"'@?#]*)?$/i;
 const MAX_LINKS = 8;
 const LOGO_MAX_MB = 1;
 const LOGO_ACCEPT = ".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp";
 
 export function settingsProblem(s: ProductSettings): string | null {
   if (!EMAIL_RE.test(s.contact_email.trim())) return "Enter a valid contact email address.";
+  const url = s.app_url.trim().replace(/\/+$/, "");
+  if (url.length > 200 || !APP_URL_RE.test(url)) return "Enter the application address, for example https://tsheet.yourcompany.com";
   for (const [k, v, max] of [["Log in button", s.login_label, 24], ["Main button", s.cta_label, 24], ["Web tab", s.web_tab_label, 24], ["Mobile tab", s.mobile_tab_label, 24], ["Gallery title", s.gallery_title, 60]] as const) {
     if (!v.trim()) return `${k} can't be empty.`;
     if (v.length > max) return `${k} must be ${max} characters or fewer.`;
@@ -100,7 +104,7 @@ export default function ProductSettingsPage() {
 
   const save = () => run(async () => {
     const clean: ProductSettings = {
-      ...draft, contact_email: draft.contact_email.trim(),
+      ...draft, contact_email: draft.contact_email.trim(), app_url: draft.app_url.trim().replace(/\/+$/, ""),
       header_links: draft.header_links.map((l) => ({ ...l, label: l.label.trim(), href: l.href.trim() })),
       footer_links: draft.footer_links.map((l) => ({ ...l, label: l.label.trim(), href: l.href.trim() })),
     };
@@ -124,6 +128,14 @@ export default function ProductSettingsPage() {
         <p className="text-xs text-ink-soft">Shown in the landing page footer ("Questions?").</p>
         <label className="block max-w-md"><span className={lab}>Email address</span>
           <input aria-label="Contact email" type="email" className={input} value={draft.contact_email} maxLength={254} onChange={(e) => patch({ contact_email: e.target.value })} /></label>
+      </section>
+
+      <section className={card} aria-label="Application link">
+        <h3 className="text-sm font-semibold text-ink">Application link</h3>
+        <p className="text-xs text-ink-soft">Where the "Open Tsheet" button in notification emails takes people. Use the address people sign in at; it must start with https://.</p>
+        <label className="block max-w-xl"><span className={lab}>Tsheet address</span>
+          <input aria-label="Tsheet address" type="url" className={input} value={draft.app_url} maxLength={200} placeholder="https://tsheet.yourcompany.com" onChange={(e) => patch({ app_url: e.target.value })} /></label>
+        <p className="text-xs text-ink-soft">Emails already sent keep their old link. If this is left unchanged, the default is https://tsheet.thetamindlabs.com.</p>
       </section>
 
       <LinkEditor title="Header menu" hint="The links in the landing page's top bar. Use #features, #how-it-works or #screenshots to jump to a section, /path for a page on this site, or a full https:// address." links={draft.header_links} onChange={(l) => patch({ header_links: l })} />

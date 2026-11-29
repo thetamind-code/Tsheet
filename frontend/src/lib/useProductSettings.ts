@@ -5,6 +5,7 @@ import { HOMEPAGE_CONTACT_EMAIL } from "./homepageConfig";
 /** What the landing page shows when nothing has been configured (or the settings can't be loaded). */
 export const DEFAULT_PRODUCT_SETTINGS: ProductSettings = {
   contact_email: HOMEPAGE_CONTACT_EMAIL,
+  app_url: "https://tsheet.thetamindlabs.com",
   header_links: [
     { label: "Features", href: "#features", enabled: true, new_tab: false },
     { label: "How it works", href: "#how-it-works", enabled: true, new_tab: false },
