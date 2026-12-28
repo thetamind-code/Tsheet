@@ -13,6 +13,7 @@ import { useProductSettings, linkProps } from "../lib/useProductSettings";
 import { useHomepageGallery } from "../lib/useHomepageGallery";
 import { Logo } from "../lib/branding";
 import { useCompanyLogo } from "../lib/useCompanyLogo";
+import TrialCta from "./TrialCta";
 
 interface HomePageProps {
   /** Both the nav bar and every "Try for free" CTA on the page land here —
@@ -177,6 +178,7 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
             >
               {ps.cta_label}
             </button>
+            <TrialCta variant="outline" size="lg" />
             <a href="#how-it-works" className="text-sm font-semibold text-ink hover:text-primary transition-colors">
               See how it works →
             </a>
@@ -288,6 +290,7 @@ export default function HomePage({ onTryForFree, onLogin }: HomePageProps) {
         >
           {ps.cta_label}
         </button>
+        <span className="ml-3 inline-block align-top"><TrialCta variant="outline" size="lg" /></span>
       </section>
 
       {/* Footer */}

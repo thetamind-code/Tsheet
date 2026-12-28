@@ -58,7 +58,8 @@ type Page =
   | "documents"
   | "product-tour"
   | "homepage-gallery"
-  | "product-settings";
+  | "product-settings"
+  | "trial-requests";
 
 interface AppShellProps {
   role: "employee" | "manager";
@@ -138,6 +139,7 @@ const SU = {
   activation: { id: "activation-codes", label: "Product and User Activation", icon: ShieldIcon },
   tour: { id: "product-tour", label: "Product Tour", icon: CheckCircleIcon },
   settings: { id: "product-settings", label: "Product Settings", icon: GearIcon },
+  trials: { id: "trial-requests", label: "Trial Requests", icon: UsersIcon },
   gallery: { id: "homepage-gallery", label: "Home Page Gallery", icon: FolderIcon },
   sessions: { id: "user-sessions", label: "User Session Management", icon: ShieldIcon },
   features: { id: "feature-management", label: "Feature Management", icon: CheckCircleIcon },
@@ -162,7 +164,7 @@ const SU = {
 } satisfies Record<string, NavEntry>;
 
 // Locked state (no active license): only what is needed to buy/activate one.
-const productManagement: NavGroup = { heading: "Product Management", items: [SU.organizations, SU.license, SU.activation, SU.features, SU.branding, SU.holidays] };
+const productManagement: NavGroup = { heading: "Product Management", items: [SU.organizations, SU.license, SU.activation, SU.trials, SU.features, SU.branding, SU.holidays] };
 
 // Admin and superuser menus share one layout: People, Projects & work, Money,
 // Insights, Org setup. The superuser swaps License & Seats for the product
@@ -177,7 +179,7 @@ function buildGroups(superuser: boolean): NavGroup[] {
     { heading: "Org setup", items: [SU.holidays, SU.connectors, SU.notifications, ...(superuser ? [] : [SU.organizations])] },
   ];
   if (superuser) {
-    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.sessions, SU.features, SU.branding, SU.settings, SU.gallery, SU.tour] });
+    groups.push({ heading: "Product Management", items: [SU.organizations, SU.activation, SU.trials, SU.sessions, SU.features, SU.branding, SU.settings, SU.gallery, SU.tour] });
   }
   groups.push(
     { heading: "People", items: superuser
@@ -260,6 +262,7 @@ const pageTitle: Record<Page, string> = {
   "product-tour": "Product Tour",
   "homepage-gallery": "Home Page Gallery",
   "product-settings": "Product Settings",
+  "trial-requests": "Trial Requests",
 };
 
 
