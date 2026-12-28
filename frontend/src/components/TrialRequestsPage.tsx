@@ -86,6 +86,17 @@ function SettingsPanel({ plans, onSaved }: { plans: TrialPlan[]; onSaved: (s: Tr
         </label>
 
         <div>
+          <label className="flex items-center gap-2.5 text-sm text-ink cursor-pointer">
+            <input type="checkbox" checked={s.sample_data} onChange={(e) => setS({ ...s, sample_data: e.target.checked })} className="w-4 h-4 accent-[var(--color-primary)]" />
+            Add sample data to every new trial
+          </label>
+          <p className="text-xs text-ink-soft mt-1 ml-[26px]">
+            1 project, 2 positions, 2 bill codes, a manager and an employee (reporting to the manager) assigned to the project, and 1 task each.
+            Needs at least 3 seats.
+          </p>
+        </div>
+
+        <div>
           <div className="text-xs font-medium text-ink-soft mb-2">Trial lengths you can choose from</div>
           <div className="flex flex-wrap items-center gap-2">
             {s.allowed_days.map((d) => (
@@ -135,7 +146,8 @@ function ApproveDialog({ req, settings, plans, onClose, onDone }: {
   req: TrialRequest; settings: TrialSettings; plans: TrialPlan[]; onClose: () => void; onDone: (r: TrialApproved) => void;
 }) {
   const [days, setDays] = useState(settings.default_days);
-  const [seats, setSeats] = useState(Math.min(Math.max(req.team_size, 1), settings.max_seats, Math.max(settings.default_seats, req.team_size)));
+  const minSeats = settings.sample_data ? 3 : 1; // the sample manager and employee each take a seat
+  const [seats, setSeats] = useState(Math.max(minSeats, Math.min(Math.max(req.team_size, 1), settings.max_seats, Math.max(settings.default_seats, req.team_size))));
   const [plan, setPlan] = useState<string>(settings.plan_key ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -156,7 +168,7 @@ function ApproveDialog({ req, settings, plans, onClose, onDone }: {
           </select>
         </label>
         <label className="block text-xs font-medium text-ink-soft">Seats (max {settings.max_seats})
-          <input type="number" min={1} max={settings.max_seats} value={seats} onChange={(e) => setSeats(Number(e.target.value))} className={`${input} w-full mt-1.5`} />
+          <input type="number" min={minSeats} max={settings.max_seats} value={seats} onChange={(e) => setSeats(Number(e.target.value))} className={`${input} w-full mt-1.5`} />
         </label>
         <label className="block text-xs font-medium text-ink-soft col-span-2">Licence plan
           <select value={plan} onChange={(e) => setPlan(e.target.value)} className={`${input} w-full mt-1.5`}>
@@ -255,6 +267,9 @@ export default function TrialRequestsPage() {
             </div>
             <button onClick={() => { setResult(null); setCopied(false); }} aria-label="Dismiss" className="shrink-0"><XIcon /></button>
           </div>
+          {result.sample_data && (
+            <p className={`mt-2 text-xs ${result.sample_data_ok ? "" : "font-semibold"}`}>{result.sample_data}</p>
+          )}
           {!result.email_sent && result.setup_link && (
             <div className="mt-2 flex items-center gap-2">
               <input readOnly value={result.setup_link} onFocus={(e) => e.currentTarget.select()} className={`${input} flex-1 text-xs text-ink`} aria-label="Password setup link" />

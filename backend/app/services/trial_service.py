@@ -32,7 +32,8 @@ from app.models.trial import (
     TrialSettings,
 )
 from app.repositories import auth_repo, licensing_repo, organization_repo, trial_repo, user_repo
-from app.services import activation_code, mailer
+from app.core.default_password import DEFAULT_USER_PASSWORD
+from app.services import activation_code, mailer, trial_sample_data
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,10 @@ def _html(title: str, paragraphs: list[str], button: Optional[tuple[str, str]] =
 
 def _send(to: str, subject: str, paragraphs: list[str], button: Optional[tuple[str, str]] = None) -> bool:
     text = "\n\n".join(paragraphs) + (f"\n\n{button[0]}: {button[1]}" if button else "")
+    if not settings.SMTP_HOST:
+        # mailer.send_email only logs the message in this case and returns normally, so don't report it as sent.
+        logger.warning("SMTP_HOST is not configured — the trial email to %s was not sent.", to)
+        return False
     try:
         mailer.send_email(to_email=to, subject=subject, text_body=text, html_body=_html(subject, paragraphs, button))
         return True
@@ -110,6 +115,7 @@ def get_settings(db: Database) -> TrialSettings:
         return TrialSettings(
             enabled=bool(row["enabled"]), allowed_days=days, default_days=row["default_days"],
             plan_key=row["plan_key"], default_seats=row["default_seats"], max_seats=row["max_seats"],
+            sample_data=bool(row.get("sample_data", 1)),
         ).normalised()
     except Exception:
         logger.exception("Stored trial settings are invalid — using the defaults.")
@@ -135,15 +141,19 @@ def list_plans(db: Database) -> list[TrialPlanOut]:
 # --------------------------- Public: ask for a trial ---------------------------
 
 def submit_request(db: Database, payload: TrialRequestCreate, ip: Optional[str]) -> TrialPublicOut:
-    """Always answers the same way once the form is valid, so the page can't be used to find out which emails
-    already have an account or an open request."""
+    """Tells the visitor plainly when the email already has an account or an open request."""
     if not get_settings(db).enabled:
         raise AppError("Free trials aren't open for new requests right now.", code="TRIALS_CLOSED", status_code=403)
     if (payload.website or "").strip():  # honeypot
         return TrialPublicOut(message=PUBLIC_REPLY)
-    if user_repo.get_by_email_ci(db, payload.email) or trial_repo.find_open_for_email(db, payload.email):
-        logger.info("Trial request ignored: that address already has an account or an open request.")
-        return TrialPublicOut(message=PUBLIC_REPLY)
+    if user_repo.get_by_email_ci(db, payload.email):
+        raise AppError(
+            "This email already has a Tsheet account. Please sign in, or use \"Forgot password?\" on the sign-in page.",
+            code="TRIAL_EMAIL_HAS_ACCOUNT", status_code=409)
+    if trial_repo.find_open_for_email(db, payload.email):
+        raise AppError(
+            "We already have a trial request for this email. We'll email you once it has been reviewed.",
+            code="TRIAL_REQUEST_EXISTS", status_code=409)
     if trial_repo.count_pending(db) >= MAX_PENDING:
         raise AppError("We're getting a lot of requests right now — please try again later.", code="TRIALS_BUSY", status_code=503)
 
@@ -230,6 +240,12 @@ def approve(db: Database, request_id: str, approver: dict, *, days: int, seats: 
         )
     if seats < 1 or seats > cfg.max_seats:
         raise AppError(f"Seats must be between 1 and {cfg.max_seats}.", code="BAD_TRIAL_SEATS", status_code=400)
+    if cfg.sample_data and seats < trial_sample_data.SEATS_NEEDED:
+        raise AppError(
+            f"The sample data adds a manager and an employee, so the trial needs at least {trial_sample_data.SEATS_NEEDED} seats. "
+            "Raise the seats, or turn off sample data in the trial settings.",
+            code="BAD_TRIAL_SEATS", status_code=400,
+        )
     secret = settings.ACTIVATION_CODE_SECRET
     if not secret or secret == "change-this-shared-activation-code-secret":
         raise AppError(
@@ -266,6 +282,20 @@ def approve(db: Database, request_id: str, approver: dict, *, days: int, seats: 
         organization_id=org["id"], user_id=user["id"], code_id=code_id,
     )
 
+    # 5) sample project, positions, bill codes, a manager, an employee and two tasks (never blocks the approval)
+    sample, sample_ok = None, None
+    if cfg.sample_data:
+        try:
+            info = trial_sample_data.seed(db, org=organization_repo.get_organization(db, org["id"]) or org, admin=user, code_id=code_id)
+            sample_ok = True
+            sample = (f"Sample data added: project \"{info['project_name']}\", a manager ({info['manager_email']}) and an "
+                      f"employee ({info['employee_email']}) who reports to them.")
+        except trial_sample_data.SampleDataError as e:
+            sample_ok = False
+            sample = f"The trial was approved, but the sample data couldn't be added ({e}). Details are in the server log."
+    else:
+        info = None
+
     # Password link, valid longer than a normal reset link because this is a welcome email.
     token = generate_password_reset_token()
     auth_repo.store_password_reset_token(
@@ -280,11 +310,14 @@ def approve(db: Database, request_id: str, approver: dict, *, days: int, seats: 
          f"Use the link below to choose your password and sign in. It works for {SETUP_LINK_HOURS} hours and can be used once. "
          f"You'll be the administrator, so you can set up projects and invite your team (this trial includes {seats} "
          f"seat{'s' if seats != 1 else ''}).",
-         "If the link has expired, use \"Forgot password?\" on the sign-in page."],
+         "If the link has expired, use \"Forgot password?\" on the sign-in page."]
+        + ([f"To help you look around, we've set up a sample project with a manager login ({info['manager_email']}) and an "
+            f"employee login ({info['employee_email']}). Both sign in with the password {DEFAULT_USER_PASSWORD} - "
+            "please change it after the first sign-in."] if sample_ok else []),
         button=("Set your password", link),
     )
     out = _out(trial_repo.get_request(db, request_id))
-    return TrialApprovedOut(request=out, email_sent=sent, setup_link=None if sent else link)
+    return TrialApprovedOut(request=out, email_sent=sent, setup_link=None if sent else link, sample_data=sample, sample_data_ok=sample_ok)
 
 
 def reject(db: Database, request_id: str, approver: dict, *, reason: Optional[str]) -> TrialRequestOut:

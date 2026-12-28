@@ -9,6 +9,7 @@ export interface TrialSettings {
   plan_key: string | null;
   default_seats: number;
   max_seats: number;
+  sample_data: boolean;
 }
 
 export type TrialState = "pending" | "rejected" | "active" | "expired";
@@ -39,6 +40,8 @@ export interface TrialApproved {
   request: TrialRequest;
   email_sent: boolean;
   setup_link: string | null;
+  sample_data: string | null;
+  sample_data_ok: boolean | null;
 }
 
 export interface TrialPlan {

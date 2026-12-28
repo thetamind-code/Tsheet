@@ -20,7 +20,7 @@ _SQLITE = [
     """CREATE TABLE IF NOT EXISTS trial_settings (
         id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, allowed_days TEXT NOT NULL,
         default_days INTEGER NOT NULL, plan_key TEXT, default_seats INTEGER NOT NULL, max_seats INTEGER NOT NULL,
-        updated_at TEXT NOT NULL)""",
+        sample_data INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL)""",
 ]
 
 _MYSQL = [
@@ -36,7 +36,7 @@ _MYSQL = [
     """CREATE TABLE IF NOT EXISTS trial_settings (
         id INT NOT NULL, enabled TINYINT(1) NOT NULL DEFAULT 1, allowed_days VARCHAR(100) NOT NULL,
         default_days INT NOT NULL, plan_key VARCHAR(50) NULL, default_seats INT NOT NULL, max_seats INT NOT NULL,
-        updated_at DATETIME(6) NOT NULL, PRIMARY KEY (id)
+        sample_data TINYINT(1) NOT NULL DEFAULT 1, updated_at DATETIME(6) NOT NULL, PRIMARY KEY (id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci""",
 ]
 
@@ -47,6 +47,9 @@ def ensure_tables(db: Database) -> None:
         return
     for ddl in (_MYSQL if db.engine == "mysql" else _SQLITE):
         db.execute(ddl)
+    # Tables created before the sample-data option existed get the new column.
+    if "sample_data" not in _columns(db, "trial_settings"):
+        db.execute("ALTER TABLE trial_settings ADD COLUMN sample_data " + ("TINYINT(1)" if db.engine == "mysql" else "INTEGER") + " NOT NULL DEFAULT 1")
     _ready = True
 
 
@@ -60,17 +63,18 @@ def get_settings(db: Database) -> Optional[dict]:
 def save_settings(db: Database, s: dict) -> None:
     ensure_tables(db)
     days = ",".join(str(d) for d in s["allowed_days"])
-    values = (int(bool(s["enabled"])), days, s["default_days"], s.get("plan_key"), s["default_seats"], s["max_seats"], utcnow_iso())
+    values = (int(bool(s["enabled"])), days, s["default_days"], s.get("plan_key"), s["default_seats"], s["max_seats"],
+              int(bool(s.get("sample_data", True))), utcnow_iso())
     if get_settings(db):
         db.execute_write(
             "UPDATE trial_settings SET enabled = ?, allowed_days = ?, default_days = ?, plan_key = ?, "
-            "default_seats = ?, max_seats = ?, updated_at = ? WHERE id = 1",
+            "default_seats = ?, max_seats = ?, sample_data = ?, updated_at = ? WHERE id = 1",
             values,
         )
     else:
         db.execute_write(
-            "INSERT INTO trial_settings (enabled, allowed_days, default_days, plan_key, default_seats, max_seats, updated_at, id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+            "INSERT INTO trial_settings (enabled, allowed_days, default_days, plan_key, default_seats, max_seats, sample_data, updated_at, id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
             values,
         )
 

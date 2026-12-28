@@ -51,6 +51,8 @@ class TrialSettings(BaseModel):
     plan_key: Optional[str] = None  # None = the first plan
     default_seats: int = Field(default=5, ge=1, le=1000)
     max_seats: int = Field(default=25, ge=1, le=1000)
+    # Give every new trial a ready-made sample project, bill codes, positions, a manager, an employee and two tasks.
+    sample_data: bool = True
 
     @field_validator("allowed_days")
     @classmethod
@@ -116,3 +118,6 @@ class TrialApprovedOut(BaseModel):
     email_sent: bool
     # Only filled when the welcome email couldn't be sent, so the superuser can pass it on by hand.
     setup_link: Optional[str] = None
+    # What was set up for the demo (None when sample data is switched off), or why it couldn't be.
+    sample_data: Optional[str] = None
+    sample_data_ok: Optional[bool] = None
