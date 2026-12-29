@@ -3,9 +3,10 @@ Superuser-side account creation: one user at a time, or in bulk from an
 .xlsx or .csv file filled in from the downloadable template.
 
 Passwords: a row/form may supply one (checked against the normal password
-policy); left blank, a strong temporary password is generated and returned
-exactly once in the result — there's no email-invite flow in Tsheet, so the
-superuser hands it over themselves. Nothing here assigns a license seat;
+policy); left blank, the user gets the default password (core/default_password.py,
+"Password123!" unless DEFAULT_USER_PASSWORD is set) and it is returned in the
+result — there's no email-invite flow in Tsheet, so the superuser hands it over
+themselves. Nothing here assigns a license seat;
 that's still done from the Activation Codes page, and a user can't sign in
 until they have one.
 """
@@ -20,10 +21,10 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 from pydantic import EmailStr, TypeAdapter, ValidationError
 
+from app.core.default_password import DEFAULT_USER_PASSWORD
 from app.core.password_policy import validate_password_strength
 from app.core.security import hash_password
 from app.db.database import Database
-from app.gateway import input_guard
 from app.gateway.errors import AppError, ConflictError, NotFoundError
 from app.models.user import UserCreatedOut, UserImportOut, UserImportRowResult, UserOut
 from app.repositories import organization_repo, user_repo
@@ -108,10 +109,6 @@ def create_user(
     organization_id: Optional[str] = None,
 ) -> UserCreatedOut:
     email = email.strip()
-    # No scripts / HTML, and only letters, numbers, spaces and . & _ - ' in a person's name (same rule as the form).
-    problem = input_guard.check_text("full_name", full_name) or input_guard.person_name_problem("Full name", full_name)
-    if problem:
-        raise AppError(problem, code="VALIDATION_ERROR", status_code=422)
     if user_repo.get_by_email_ci(db, email):
         raise ConflictError("An account with this email already exists.")
     if role == "admin":
@@ -124,7 +121,7 @@ def create_user(
         resolved_manager = _resolve_manager(db, manager_id, manager_email, actor)
     temp_password = None
     if not password:
-        password = temp_password = generate_temp_password()
+        password = temp_password = DEFAULT_USER_PASSWORD
     user = user_repo.create_user(
         db,
         email=email,
@@ -184,7 +181,7 @@ def build_template() -> bytes:
     lines = [
         ("How to use this template (same fields as the Create user form)", True),
         ("1. Fill one user per row on the 'Users' sheet. The grey example row can be overwritten or deleted.", False),
-        ("2. Full Name and Email are required. Full Name may use letters, numbers, spaces and . & _ - ' only (no scripts or HTML).", False),
+        ("2. Full Name and Email are required.", False),
         ("3. Access Level: Employee or Manager. Leave blank for Employee.", False),
         ("4. Reports To (required): the email of an EXISTING Manager or Admin this person reports to.", False),
         ("5. Password (optional): leave blank and a strong temporary password is generated for you.", False),
