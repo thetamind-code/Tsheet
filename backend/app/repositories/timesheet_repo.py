@@ -3,6 +3,7 @@ from typing import Optional
 
 from app.core.security import new_uuid, utcnow_iso
 from app.db.database import Database
+from app.repositories import approval_repo
 
 _SELECT_TIMESHEET = """
     SELECT t.*, u.full_name AS user_name
@@ -35,9 +36,15 @@ def list_for_team(
     *,
     status: Optional[str] = None,
     search: Optional[str] = None,
+    exclude_in_approval: bool = True,
 ) -> list[dict]:
+    """The manager's direct reports' timesheets. By default a timesheet that is going through project approvers is left
+    out, so nothing that works from this list (e.g. the AI agent's auto-approval) can skip a project's approval levels."""
     query = _SELECT_TIMESHEET + " WHERE u.manager_id = ?"
     params: list = [manager_id]
+    if exclude_in_approval:
+        approval_repo.ensure_tables(db)
+        query += " AND NOT EXISTS (SELECT 1 FROM timesheet_approval_steps s WHERE s.timesheet_id = t.id AND s.status = 'pending')"
     if status:
         query += " AND t.status = ?"
         params.append(status)
@@ -186,20 +193,31 @@ def hours_by_week(db: Database, user_id: str, weeks: int = 8) -> list[dict]:
     )
 
 
+def _approver_scope(db: Database, manager_id: str, ts_alias: str = "t", user_alias: str = "u") -> tuple[str, tuple]:
+    """SQL for 'this person's team': people who report to them, plus timesheets whose project-approval chain names them."""
+    approval_repo.ensure_tables(db)
+    sql = (
+        f"({user_alias}.manager_id = ? OR {ts_alias}.id IN "
+        "(SELECT timesheet_id FROM timesheet_approval_steps WHERE approver_ids LIKE ?))"
+    )
+    return sql, (manager_id, f'%"{manager_id}"%')
+
+
 def team_hours_by_project(db: Database, manager_id: str, start_date, end_date) -> list[dict]:
-    """Same shape as hours_by_project, aggregated across everyone the manager manages."""
+    """Same shape as hours_by_project, aggregated across everyone the manager manages (or approves for)."""
+    scope, sp = _approver_scope(db, manager_id)
     return db.fetch_all(
-        """
+        f"""
         SELECT p.id AS project_id, p.name AS project_name, SUM(e.hours) AS hours
         FROM timesheet_entries e
         JOIN timesheets t ON t.id = e.timesheet_id
         JOIN projects p ON p.id = e.project_id
         JOIN users u ON u.id = t.user_id
-        WHERE u.manager_id = ? AND e.entry_date BETWEEN ? AND ?
+        WHERE {scope} AND e.entry_date BETWEEN ? AND ?
         GROUP BY p.id, p.name
         ORDER BY hours DESC
         """,
-        (manager_id, start_date, end_date),
+        (*sp, start_date, end_date),
     )
 
 
@@ -208,8 +226,9 @@ def team_hours_by_week(db: Database, manager_id: str, weeks: int = 8) -> list[di
     doesn't mean anything once multiple people's weeks are combined — instead
     this reports how much of the team's logged hours for that week have
     cleared approval."""
+    scope, sp = _approver_scope(db, manager_id)
     return db.fetch_all(
-        """
+        f"""
         SELECT
             t.week_start_date,
             COALESCE(SUM(e.hours), 0) AS hours,
@@ -217,18 +236,20 @@ def team_hours_by_week(db: Database, manager_id: str, weeks: int = 8) -> list[di
         FROM timesheets t
         JOIN users u ON u.id = t.user_id
         LEFT JOIN timesheet_entries e ON e.timesheet_id = t.id
-        WHERE u.manager_id = ?
+        WHERE {scope}
         GROUP BY t.week_start_date
         ORDER BY t.week_start_date DESC
         LIMIT ?
         """,
-        (manager_id, weeks),
+        (*sp, weeks),
     )
 
 
 def team_summary(db: Database, manager_id: str) -> dict:
+    scope, sp = _approver_scope(db, manager_id)
+    scope2, sp2 = _approver_scope(db, manager_id, "t2", "u2")
     row = db.fetch_one(
-        """
+        f"""
         SELECT
             COALESCE(SUM(CASE WHEN t.status = 'submitted' THEN 1 ELSE 0 END), 0) AS pending,
             COALESCE(SUM(CASE WHEN t.status = 'approved' THEN 1 ELSE 0 END), 0) AS approved,
@@ -238,13 +259,13 @@ def team_summary(db: Database, manager_id: str) -> dict:
                 FROM timesheet_entries e
                 JOIN timesheets t2 ON t2.id = e.timesheet_id
                 JOIN users u2 ON u2.id = t2.user_id
-                WHERE u2.manager_id = ?
+                WHERE {scope2}
             ), 0) AS team_hours
         FROM timesheets t
         JOIN users u ON u.id = t.user_id
-        WHERE u.manager_id = ?
+        WHERE {scope}
         """,
-        (manager_id, manager_id),
+        (*sp2, *sp),
     )
     return row or {"pending": 0, "approved": 0, "rejected": 0, "team_hours": 0}
 

@@ -3,8 +3,8 @@ from datetime import date, timedelta
 from app.db.database import Database
 from app.gateway.errors import ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
 from app.models.timesheet import TimesheetUpsert
-from app.repositories import leave_repository, assignment_repo, project_repo, timesheet_repo, user_repo
-from app.services import delegation_service, notification_service, rich_text, task_service
+from app.repositories import approval_repo, leave_repository, assignment_repo, project_repo, timesheet_repo, user_repo
+from app.services import approval_service, delegation_service, notification_service, rich_text, task_service
 
 
 def _week_end(week_start: date) -> date:
@@ -14,7 +14,16 @@ def _week_end(week_start: date) -> date:
 def _hydrate(db: Database, timesheet: dict) -> dict:
     entries = timesheet_repo.list_entries(db, timesheet["id"])
     total_hours = sum(float(e["hours"]) for e in entries)
-    return {**timesheet, "entries": entries, "total_hours": total_hours}
+    steps = approval_service.steps_out(db, timesheet["id"])  # per-project approval progress (empty for the usual flow)
+    awaiting = approval_service.awaiting_text(steps) if timesheet["status"] == "submitted" else None
+    return {**timesheet, "entries": entries, "total_hours": total_hours, "approval_steps": steps, "awaiting": awaiting}
+
+
+def _with_review_flag(db: Database, out: dict, timesheet: dict, viewer: dict) -> dict:
+    """For a timesheet that goes through project approvers: can this viewer act on it right now?"""
+    if out["approval_steps"]:
+        out["can_review"] = approval_service.can_review(db, viewer, timesheet)
+    return out
 
 
 def _chain_above(managers: dict, user_id: str) -> list[str]:
@@ -44,11 +53,11 @@ def get_owned_or_visible(db: Database, timesheet_id: str, current_user: dict) ->
 
     is_owner = timesheet["user_id"] == current_user["id"]
     is_reviewer = current_user["role"] in ("manager", "admin")
-    if not (is_owner or is_reviewer):
+    if not (is_owner or is_reviewer or approval_service.is_approver_of(db, current_user, timesheet_id)):
         raise ForbiddenError("You don't have access to this timesheet.")
     out = _hydrate(db, timesheet)
     out["can_reopen"] = _can_reopen(timesheet_repo.manager_map(db), timesheet, current_user)
-    return out
+    return _with_review_flag(db, out, timesheet, current_user)
 
 
 def list_mine(db: Database, current_user: dict) -> list[dict]:
@@ -57,37 +66,56 @@ def list_mine(db: Database, current_user: dict) -> list[dict]:
 
 
 def list_team(db: Database, manager: dict, *, status: str | None, search: str | None) -> list[dict]:
-    # An AI delegation catches anything submitted before it started.
-    delegation_service.sweep_for_manager(db, manager["id"])
-    timesheets = timesheet_repo.list_for_team(db, manager["id"], status=status, search=search)
-    # Timesheets of managers who delegated their approvals to this person for now.
-    delegators = delegation_service.active_delegators(db, manager["id"])
+    """What is on this person's desk: their reports' timesheets (as before) and every timesheet that goes through a
+    project they approve for. Someone who is only a project approver (not a manager) sees just the second kind."""
+    is_reviewer = manager["role"] in ("manager", "admin")
+    timesheets: list[dict] = []
     delegated_for: dict[str, str] = {}
-    for boss_id, boss_name in delegators.items():
-        for t in timesheet_repo.list_for_team(db, boss_id, status=status, search=search):
-            if t["user_id"] != manager["id"] and t["id"] not in delegated_for:
-                delegated_for[t["id"]] = boss_name
-                timesheets.append(t)
     managers = timesheet_repo.manager_map(db)
-    # Their reports' reports (any depth) show up too, but only once approved - so
-    # the manager's manager can see them and reopen one if needed.
-    if status in (None, "approved"):
-        direct = {t["user_id"] for t in timesheets}
-        below, stack = set(), [manager["id"]]
-        while stack:
-            current = stack.pop()
-            for uid, boss in managers.items():
-                if boss == current and uid not in below and uid != manager["id"]:
-                    below.add(uid)
-                    stack.append(uid)
-        indirect = [uid for uid in below if managers.get(uid) != manager["id"]]
-        timesheets = timesheets + timesheet_repo.list_for_users(db, indirect, status="approved", search=search)
-        timesheets.sort(key=lambda t: (str(t["submitted_at"] or ""), str(t["week_start_date"])), reverse=True)
+    if is_reviewer:
+        # An AI delegation catches anything submitted before it started.
+        delegation_service.sweep_for_manager(db, manager["id"])
+        timesheets = timesheet_repo.list_for_team(db, manager["id"], status=status, search=search, exclude_in_approval=False)
+        # Timesheets of managers who delegated their approvals to this person for now.
+        delegators = delegation_service.active_delegators(db, manager["id"])
+        for boss_id, boss_name in delegators.items():
+            for t in timesheet_repo.list_for_team(db, boss_id, status=status, search=search, exclude_in_approval=False):
+                if t["user_id"] != manager["id"] and t["id"] not in delegated_for:
+                    delegated_for[t["id"]] = boss_name
+                    timesheets.append(t)
+        # Their reports' reports (any depth) show up too, but only once approved - so
+        # the manager's manager can see them and reopen one if needed.
+        if status in (None, "approved"):
+            direct = {t["user_id"] for t in timesheets}
+            below, stack = set(), [manager["id"]]
+            while stack:
+                current = stack.pop()
+                for uid, boss in managers.items():
+                    if boss == current and uid not in below and uid != manager["id"]:
+                        below.add(uid)
+                        stack.append(uid)
+            indirect = [uid for uid in below if managers.get(uid) != manager["id"]]
+            timesheets = timesheets + timesheet_repo.list_for_users(db, indirect, status="approved", search=search)
+    # Timesheets whose approval chain names this person (or a manager who handed their approvals to them).
+    have = {t["id"] for t in timesheets}
+    for tid in approval_repo.timesheet_ids_for_approvers(db, list(approval_service.acts_for(db, manager))):
+        t = None if tid in have else timesheet_repo.get_by_id(db, tid)
+        if not t or t["user_id"] == manager["id"] or (status and t["status"] != status):
+            continue
+        if search and search.lower() not in (t.get("user_name") or "").lower():
+            continue
+        timesheets.append(t)
+        have.add(tid)
+    timesheets.sort(key=lambda t: (str(t["submitted_at"] or ""), str(t["week_start_date"])), reverse=True)
     out = []
     for t in timesheets:
         h = _hydrate(db, t)
         h["can_reopen"] = _can_reopen(managers, t, manager)
         h["delegated_for"] = delegated_for.get(t["id"])
+        _with_review_flag(db, h, t, manager)
+        # In the "waiting for approval" list, only what this person can act on now (not what waits on another level).
+        if status == "submitted" and h["approval_steps"] and not h["can_review"]:
+            continue
         out.append(h)
     return out
 
@@ -203,6 +231,11 @@ def submit(db: Database, current_user: dict, timesheet_id: str) -> dict:
         raise ConflictError("Cannot submit a timesheet with no hours logged.")
 
     updated = timesheet_repo.submit(db, timesheet_id)
+    employee = user_repo.get_by_id(db, updated["user_id"])
+    if employee and approval_service.build_steps(db, updated, employee):
+        # A project on it has approvers: Level 1 of each was notified. The AI agent and the reporting manager's
+        # approval don't apply to those hours.
+        return _hydrate(db, updated)
     # If the manager has the AI agent switched on for today, it reviews this right away.
     updated = delegation_service.on_submit(db, updated)
     if updated["status"] == "submitted":  # not already handled by the AI agent
@@ -215,7 +248,17 @@ def submit(db: Database, current_user: dict, timesheet_id: str) -> dict:
     return _hydrate(db, updated)
 
 
-def approve(db: Database, reviewer: dict, timesheet_id: str, comment: str | None) -> dict:
+def approve(db: Database, reviewer: dict, timesheet_id: str, comment: str | None, project_id: str | None = None) -> dict:
+    timesheet = timesheet_repo.get_by_id(db, timesheet_id)
+    if timesheet and approval_repo.has_pending_steps(db, timesheet_id):
+        updated, done = approval_service.approve(db, reviewer, timesheet, comment, project_id)
+        if done:
+            notification_service.notify(
+                db, "timesheet_approved", timesheet["user_id"],
+                f"Your timesheet for the week of {str(timesheet['week_start_date'])[:10]} is fully approved.",
+            )
+        return _with_review_flag(db, _hydrate(db, updated), updated, reviewer)
+    _require_reviewer_role(reviewer)
     timesheet = _reviewable(db, timesheet_id, reviewer)
     updated = timesheet_repo.approve(db, timesheet_id, reviewer["id"], comment)
     notification_service.notify(
@@ -225,14 +268,26 @@ def approve(db: Database, reviewer: dict, timesheet_id: str, comment: str | None
     return _hydrate(db, updated)
 
 
-def reject(db: Database, reviewer: dict, timesheet_id: str, reason: str) -> dict:
-    timesheet = _reviewable(db, timesheet_id, reviewer)
-    updated = timesheet_repo.reject(db, timesheet_id, reviewer["id"], reason)
+def reject(db: Database, reviewer: dict, timesheet_id: str, reason: str, project_id: str | None = None) -> dict:
+    timesheet = timesheet_repo.get_by_id(db, timesheet_id)
+    where = ""
+    if timesheet and approval_repo.has_pending_steps(db, timesheet_id):
+        updated, place = approval_service.reject(db, reviewer, timesheet, reason, project_id)
+        where = f" ({place})"
+    else:
+        _require_reviewer_role(reviewer)
+        timesheet = _reviewable(db, timesheet_id, reviewer)
+        updated = timesheet_repo.reject(db, timesheet_id, reviewer["id"], reason)
     notification_service.notify(
         db, "timesheet_rejected", timesheet["user_id"],
-        f"{reviewer['full_name']} rejected your timesheet for the week of {str(timesheet['week_start_date'])[:10]}: {reason}",
+        f"{reviewer['full_name']} rejected your timesheet for the week of {str(timesheet['week_start_date'])[:10]}{where}: {reason}",
     )
     return _hydrate(db, updated)
+
+
+def _require_reviewer_role(reviewer: dict) -> None:
+    if reviewer["role"] not in ("manager", "admin"):
+        raise ForbiddenError("Only managers, admins and a project's approvers can review timesheets.")
 
 
 def reopen(db: Database, reviewer: dict, timesheet_id: str) -> dict:
@@ -244,6 +299,7 @@ def reopen(db: Database, reviewer: dict, timesheet_id: str) -> dict:
     if not _can_reopen(timesheet_repo.manager_map(db), timesheet, reviewer):
         raise ForbiddenError("Only the employee's manager's manager (or someone above them) can reopen an approved timesheet.")
     updated = timesheet_repo.reopen(db, timesheet_id)
+    approval_service.clear(db, timesheet_id)  # it starts again from Level 1 when resubmitted
     notification_service.notify(
         db,
         "timesheet_reopened",

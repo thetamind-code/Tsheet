@@ -102,3 +102,23 @@ class ProjectImportOut(BaseModel):
     bill_codes_created: int = 0
     warnings: list[str] = []  # file-level notes, e.g. bill-code rows naming a project that isn't in the file
     results: list[ProjectImportRowResult]
+
+
+class ProjectApproversIn(BaseModel):
+    user_ids: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ProjectApprovalLevelsSet(BaseModel):
+    """Replaces a project's approval hierarchy. The first item is Level 1; each level needs one approver at least."""
+    levels: list[ProjectApproversIn] = Field(default_factory=list, max_length=5)
+
+
+class ProjectApproverOut(BaseModel):
+    user_id: str
+    full_name: str
+    email: Optional[str] = None
+
+
+class ProjectApprovalLevelOut(BaseModel):
+    level: int
+    approvers: list[ProjectApproverOut]

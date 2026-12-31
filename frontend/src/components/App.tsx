@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import HomePage from "./components/HomePage";
 import LoginScreen from "./components/LoginScreen";
 import ForgotPasswordScreen from "./components/ForgotPasswordScreen";
 import ResetPasswordScreen from "./components/ResetPasswordScreen";
-import AppShell from "./components/AppShell";
+import AppShell, { tourTargets } from "./components/AppShell";
 import EmployeeDashboard from "./components/EmployeeDashboard";
 import MyTimesheet from "./components/MyTimesheet";
 import ProjectUtilizationView from "./components/ProjectUtilizationView";
@@ -37,6 +37,12 @@ import BrandingPage from "./components/BrandingPage";
 import OrgSettingsPage from "./components/OrgSettingsPage";
 import DocumentsPage from "./components/DocumentsPage";
 import ProjectRolesPage from "./components/ProjectRolesPage";
+import TrialRequestsPage from "./components/TrialRequestsPage";
+import ProductSettingsPage from "./components/ProductSettingsPage";
+import HomepageGalleryPage from "./components/HomepageGalleryPage";
+import TourBuilderPage from "./components/TourBuilderPage";
+import UserSessionsPage from "./components/UserSessionsPage";
+import { approvalApi } from "./lib/approvalApi";
 import { authApi, featuresApi, licensingApi, tokenStore, type User } from "./lib/api";
 
 type Page =
@@ -69,7 +75,12 @@ type Page =
   | "activation-codes"
   | "branding"
   | "holidays"
-  | "documents";
+  | "documents"
+  | "product-tour"
+  | "user-sessions"
+  | "homepage-gallery"
+  | "product-settings"
+  | "trial-requests";
 
 /** Superuser (who can reach the four superuser-only pages — Pricing,
  * Assign Role, Project Assignment, Activation Codes) requires BOTH the
@@ -103,6 +114,13 @@ export default function App() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [page, setPage] = useState<Page>("dashboard");
   const [reviewId, setReviewId] = useState<string | null>(null);
+  // The setup assistant announces what it created; the open page is rebuilt so its lists show the new records.
+  const [dataVersion, setDataVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setDataVersion((v) => v + 1);
+    window.addEventListener("tsheet:data-changed", bump);
+    return () => window.removeEventListener("tsheet:data-changed", bump);
+  }, []);
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
   // Week to open on My Timesheet (set by "View" on a dashboard row; cleared when leaving the page).
   const [myWeek, setMyWeek] = useState<string | null>(null);
@@ -216,6 +234,28 @@ export default function App() {
     };
   }, [user?.id]);
 
+  // An employee who is named as a project's approver gets the Approvals menu too.
+  // (Managers and admins always have it.) Failure just means "not an approver".
+  const [isApprover, setIsApprover] = useState(false);
+  useEffect(() => {
+    if (!user || user.role !== "employee") {
+      setIsApprover(false);
+      return;
+    }
+    let cancelled = false;
+    approvalApi
+      .isApprover()
+      .then((v) => {
+        if (!cancelled) setIsApprover(v);
+      })
+      .catch(() => {
+        if (!cancelled) setIsApprover(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
   // Only a superuser account's nav/routes are gated on this — a regular
   // manager or employee never needs the org's license status at all, and
   // isn't affected by whether an activation code has been registered yet.
@@ -313,7 +353,7 @@ export default function App() {
   // While locked, only the superuser keeps the Product Management pages (that's
   // how a license gets bought/activated); a plain admin waits on the Console.
   const lockedPageAllowed = (p: Page) =>
-    p === "activation-codes" || p === "pricing" || (isSuperuser(currentUser) && (p === "organizations" || p === "feature-management" || p === "branding" || p === "holidays"));
+    p === "activation-codes" || p === "pricing" || (isSuperuser(currentUser) && (p === "organizations" || p === "feature-management" || p === "branding" || p === "holidays" || p === "trial-requests"));
 
   function renderPage() {
     // A page whose module is switched off for this organization (reached by a stale link, say).
@@ -329,6 +369,13 @@ export default function App() {
         </div>
       );
     }
+    // Superuser-only Product Management pages (the server re-checks every call).
+    const notAllowed = <EmployeeDashboard user={currentUser} onOpenTimesheet={(week) => { setMyWeek(week ?? null); setPage("timesheets"); }} />;
+    if (page === "trial-requests") return isSuperuser(currentUser) ? <TrialRequestsPage /> : notAllowed;
+    if (page === "product-settings") return isSuperuser(currentUser) ? <ProductSettingsPage /> : notAllowed;
+    if (page === "product-tour") return isSuperuser(currentUser) ? <TourBuilderPage targets={tourTargets()} onNavigate={(p) => setPage(p as Page)} /> : notAllowed;
+    if (page === "user-sessions") return isSuperuser(currentUser) ? <UserSessionsPage currentUserId={currentUser.id} /> : notAllowed;
+    if (page === "homepage-gallery") return isSuperuser(currentUser) ? <HomepageGalleryPage /> : notAllowed;
     if (role === "manager") {
       // A superuser doesn't run a team, so their "Dashboard" isn't the
       // team-approvals view a regular manager gets — it's a control-center
@@ -436,6 +483,20 @@ export default function App() {
     }
 
     // Employee
+    if (page === "approvals" && isApprover) {
+      if (reviewId !== null) {
+        return (
+          <ReviewTimesheet
+            timesheetId={reviewId}
+            onBack={() => {
+              setReviewId(null);
+              setPage("approvals");
+            }}
+          />
+        );
+      }
+      return <ManagerDashboard onReview={handleReview} onOpenMyTimesheet={(week) => { setMyWeek(week); setPage("timesheets"); }} managerId={currentUser.id} />;
+    }
     if (page === "dashboard") {
       return <EmployeeDashboard user={currentUser} onOpenTimesheet={(week) => { setMyWeek(week ?? null); setPage("timesheets"); }} />;
     }
@@ -467,6 +528,7 @@ export default function App() {
       licenseActive={effectiveLicenseActive}
       userId={currentUser.id}
       userName={currentUser.full_name}
+      isApprover={isApprover}
       currentPage={page}
       onNavigate={(p) => {
         setPage(p);
@@ -475,7 +537,7 @@ export default function App() {
       }}
       onLogout={handleLogout}
     >
-      {renderPage()}
+      <Fragment key={dataVersion}>{renderPage()}</Fragment>
     </AppShell>
     </FeaturesProvider>
   );

@@ -1,7 +1,8 @@
 import RichText from "./RichText";
 import { useEffect, useState } from "react";
 import { Avatar, CheckIcon, XIcon, ChevronLeftIcon } from "../lib/ui";
-import { ApiError, timesheetsApi, type TimesheetOut } from "../lib/api";
+import { ApiError, timesheetsApi, tokenStore, type TimesheetOut } from "../lib/api";
+import { approvalApi, type ApprovalInfo } from "../lib/approvalApi";
 import { DAY_LABELS, formatWeekRange, weekDatesFrom } from "../lib/dates";
 import { formatHours } from "../lib/format";
 
@@ -11,7 +12,7 @@ interface ReviewTimesheetProps {
 }
 
 export default function ReviewTimesheet({ timesheetId, onBack }: ReviewTimesheetProps) {
-  const [timesheet, setTimesheet] = useState<TimesheetOut | null>(null);
+  const [timesheet, setTimesheet] = useState<(TimesheetOut & ApprovalInfo) | null>(null);
   const [loading, setLoading] = useState(true);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
@@ -35,6 +36,19 @@ export default function ReviewTimesheet({ timesheetId, onBack }: ReviewTimesheet
       setTimesheet(updated);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't approve this timesheet.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApproveProject(projectId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await approvalApi.approveProject(timesheetId, projectId, comment || undefined);
+      setTimesheet(await timesheetsApi.get(timesheetId));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't approve this project.");
     } finally {
       setBusy(false);
     }
@@ -156,6 +170,11 @@ export default function ReviewTimesheet({ timesheetId, onBack }: ReviewTimesheet
     timesheet.status === "submitted" ||
     // overdue: a draft for a week that has ended, with hours: the manager can still approve or reject it
     (timesheet.status === "draft" && timesheet.week_end_date < new Date().toISOString().slice(0, 10) && timesheet.total_hours > 0);
+  const steps = timesheet.approval_steps ?? [];
+  const routed = steps.length > 0; // goes through project approvers (levels), not just the reporting manager
+  const canAct = !routed || timesheet.can_review === true;
+  const meId = tokenStore.getUser()?.id;
+  const myProjectSteps = steps.filter((st) => st.is_current && st.project_id && meId && st.approver_ids.includes(meId));
   const stepIndex = isRejected ? 1 : 2; // "Submitted" done; "Pending Approval" active for submitted, complete-ish for rejected
 
   return (
@@ -269,8 +288,50 @@ export default function ReviewTimesheet({ timesheetId, onBack }: ReviewTimesheet
         )}
       </div>
 
+      {routed && (
+        <div className="bg-surface border border-line rounded-lg px-5 py-4 space-y-3">
+          <h3 className="text-sm font-semibold text-ink">Approval progress</h3>
+          {Array.from(new Set(steps.map((st) => st.project_id ?? "__mgr"))).map((key) => {
+            const group = steps.filter((st) => (st.project_id ?? "__mgr") === key).sort((a, b) => a.level - b.level);
+            return (
+              <div key={key}>
+                <p className="text-xs font-semibold text-ink mb-1.5">{group[0].project_id ? group[0].project_name : "Reporting manager"}</p>
+                <ol className="space-y-1">
+                  {group.map((st) => (
+                    <li key={st.id} className="flex flex-wrap items-center gap-2 text-xs">
+                      {st.project_id && <span className="text-ink-soft w-14">Level {st.level}</span>}
+                      <span
+                        className={`px-2 py-0.5 rounded-sm font-semibold ${
+                          st.status === "approved"
+                            ? "bg-success-bg text-success"
+                            : st.status === "rejected"
+                              ? "bg-danger-bg text-danger"
+                              : st.status === "pending" && st.is_current
+                                ? "bg-warning-bg text-warning"
+                                : "bg-paper text-ink-soft"
+                        }`}
+                      >
+                        {st.status === "pending" ? (st.is_current ? "Waiting" : "Later") : st.status === "cancelled" ? "Not reached" : st.status[0].toUpperCase() + st.status.slice(1)}
+                      </span>
+                      <span className="text-ink">{st.approvers.join(", ") || "—"}</span>
+                      {st.status === "approved" && st.acted_by_name && <span className="text-ink-soft">· approved by {st.acted_by_name}</span>}
+                      {st.status === "rejected" && st.acted_by_name && <span className="text-danger">· rejected by {st.acted_by_name}</span>}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Manager review section */}
-      {isPending && (
+      {isPending && routed && !canAct && (
+        <div className="px-4 py-3 rounded-md bg-warning-bg text-warning text-xs leading-relaxed">
+          {timesheet.awaiting ? `Waiting for ${timesheet.awaiting}.` : "Nothing is waiting for you on this timesheet."}
+        </div>
+      )}
+      {isPending && canAct && (
         <div className="bg-surface border border-line rounded-lg px-5 py-4 space-y-3">
           <h3 className="text-sm font-semibold text-ink">Manager Review</h3>
           <textarea
@@ -287,8 +348,19 @@ export default function ReviewTimesheet({ timesheetId, onBack }: ReviewTimesheet
               className="h-9 px-5 rounded-md bg-success text-white text-sm font-semibold hover:opacity-90 transition-opacity flex items-center gap-2 disabled:opacity-60"
             >
               <CheckIcon size={13} />
-              Approve Timesheet
+              {routed ? (myProjectSteps.length > 1 ? "Approve all mine" : "Approve") : "Approve Timesheet"}
             </button>
+            {myProjectSteps.length > 1 &&
+              myProjectSteps.map((st) => (
+                <button
+                  key={st.id}
+                  onClick={() => handleApproveProject(st.project_id as string)}
+                  disabled={busy}
+                  className="h-9 px-4 rounded-md border border-success text-success text-sm font-semibold hover:bg-success-bg transition-colors disabled:opacity-60"
+                >
+                  Approve {st.project_name}
+                </button>
+              ))}
             <button
               onClick={() => setShowRejectModal(true)}
               disabled={busy}

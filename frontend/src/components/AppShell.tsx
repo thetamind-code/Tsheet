@@ -80,6 +80,8 @@ interface AppShellProps {
   licenseActive?: boolean | null;
   /** Signed-in user id (keys the chat widget's per-session history). */
   userId?: string;
+  /** An employee named as a project approver: adds the Approvals menu item. */
+  isApprover?: boolean;
   currentPage: Page;
   onNavigate: (page: Page) => void;
   onLogout: () => void;
@@ -271,6 +273,7 @@ export default function AppShell({
   isSuperuser = false,
   isAdmin = false,
   licenseActive = null,
+  isApprover = false,
   userId,
   currentPage,
   onNavigate,
@@ -308,7 +311,7 @@ export default function AppShell({
       : adminLockedGroups
     : role === "manager"
     ? managerGroups
-    : [{ items: baseNav as NavEntry[] }];
+    : [{ items: (isApprover ? [...employeeNav.slice(0, 3), { id: "approvals", label: "Approvals", icon: CheckCircleIcon }, ...employeeNav.slice(3)] : employeeNav) as NavEntry[] }];
   // Hide the menu items whose module is switched off for this organization.
   const featureOn = useFeatures();
   const visibleGroups = navGroups
@@ -494,7 +497,7 @@ export default function AppShell({
       {userId && !isSuperuser && <TourLauncher userId={userId} page={currentPage} go={(p) => onNavigate(p as Page)} />}
       {isSuperuser && <TourPicker currentPage={currentPage} onNavigate={(p) => onNavigate(p as Page)} />}
       {/* Document assistant: managers and admins only (admins once the license is active). */}
-      {userId && (isAdmin ? licenseActive === true : role === "manager") && <ChatWidget userId={userId} />}
+      {userId && (isAdmin ? licenseActive === true : role === "manager") && <ChatWidget userId={userId} isSuperuser={isSuperuser} />}
     </div>
   );
 }

@@ -8,14 +8,14 @@
   utilization = logged / capacity.
 
 Who sees which projects: the superuser all, an org admin their organization's, a manager the projects they
-manage or belong to.
+manage or approve timesheets for.
 """
 from datetime import date, datetime, timedelta
 from typing import Optional
 
 from app.db.database import Database
 from app.gateway.errors import ConflictError, NotFoundError
-from app.repositories import project_repo
+from app.repositories import approval_repo, project_repo
 from app.services import org_scope
 
 HOURS_PER_DAY = 8.0
@@ -36,7 +36,11 @@ def visible_projects(db: Database, user: dict) -> list[dict]:
         projects = project_repo.list_projects(db)
         scope = org_scope.scope_of(user)
         return projects if scope is None else [p for p in projects if p.get("organization_id") == scope]
-    return project_repo.list_projects(db, managed_by=user["id"])  # a manager's own projects only
+    mine = project_repo.list_projects(db, managed_by=user["id"])  # a manager's own projects...
+    extra = set(approval_repo.projects_with_approver(db, user["id"])) - {p["id"] for p in mine}
+    if extra:  # ...plus the projects they are named as a timesheet approver on
+        mine += [p for p in project_repo.list_projects(db) if p["id"] in extra]
+    return mine
 
 
 def _in(ids) -> str:

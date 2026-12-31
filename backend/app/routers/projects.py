@@ -6,9 +6,12 @@ from fastapi.responses import Response
 from app.db.database import Database, get_db
 from app.dependencies import get_current_user, is_admin, require_admin, require_feature, require_roles
 from app.gateway.errors import ConflictError, ForbiddenError, NotFoundError
-from app.models.project import ProjectBillCodeOut, ProjectBillCodesSet, ProjectCreate, ProjectImportOut, ProjectOut, ProjectUpdate
+from app.models.project import (
+    ProjectApprovalLevelOut, ProjectApprovalLevelsSet, ProjectBillCodeOut, ProjectBillCodesSet, ProjectCreate, ProjectImportOut, ProjectOut,
+    ProjectUpdate,
+)
 from app.repositories import assignment_repo, project_repo, user_repo
-from app.services import org_scope, organization_service, org_membership_service, project_bill_code_service, project_import_service
+from app.services import approval_service, org_scope, organization_service, org_membership_service, project_bill_code_service, project_import_service
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -216,6 +219,39 @@ def set_project_bill_codes(
     if not is_admin(current_user) and project.get("manager_id") != current_user["id"]:
         raise ForbiddenError("Only the project's manager can change its bill codes.")
     return project_bill_code_service.set_for_project(db, project_id, payload.bill_codes, current_user)
+
+
+@router.get("/{project_id}/approvers", response_model=list[ProjectApprovalLevelOut])
+def get_project_approvers(
+    project_id: str, current_user: dict = Depends(require_roles("manager", "admin")), db: Database = Depends(get_db)
+):
+    """The project's approval hierarchy: Level 1, Level 2, ... each with the people who can approve at that level."""
+    project = project_repo.get_by_id(db, project_id)
+    if not project:
+        raise NotFoundError("Project not found.")
+    org_scope.ensure_project(current_user, project)
+    if not is_admin(current_user) and project.get("manager_id") != current_user["id"]:
+        raise ForbiddenError("Only the project's manager can see its approvers.")
+    return approval_service.get_config(db, project_id)
+
+
+@router.put("/{project_id}/approvers", response_model=list[ProjectApprovalLevelOut])
+def set_project_approvers(
+    project_id: str,
+    payload: ProjectApprovalLevelsSet,
+    current_user: dict = Depends(require_roles("manager", "admin")),
+    db: Database = Depends(get_db),
+):
+    """Admins, or the manager (owner) of this project, replace its approval hierarchy. An empty list means the
+    employee's reporting manager approves this project's hours, as before. Timesheets already submitted keep
+    the approvers they were submitted with."""
+    project = project_repo.get_by_id(db, project_id)
+    if not project:
+        raise NotFoundError("Project not found.")
+    org_scope.ensure_project(current_user, project)
+    if not is_admin(current_user) and project.get("manager_id") != current_user["id"]:
+        raise ForbiddenError("Only the project's manager can change its approvers.")
+    return approval_service.set_config(db, project, [lv.user_ids for lv in payload.levels], current_user)
 
 
 @router.get("/{project_id}/members")

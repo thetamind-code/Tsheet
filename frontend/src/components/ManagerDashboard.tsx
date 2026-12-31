@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import LeaveRequestsPanel from "./LeaveRequestsPanel";
 import { StatusBadge, Avatar, SearchInput, FilterTabs, Panel } from "../lib/ui";
+import { type ApprovalInfo } from "../lib/approvalApi";
 import { ApiError, reportsApi, timesheetsApi, type TeamSummary, type TimesheetOut } from "../lib/api";
 import { formatWeekRange, formatShortDate, toISODate } from "../lib/dates";
 import { timesheetStatusLabel, formatHours } from "../lib/format";
@@ -167,17 +168,20 @@ export default function ManagerDashboard({ onReview, onOpenMyTimesheet }: Manage
                     </td>
                     <td className="px-5 py-3.5">
                       <StatusBadge status={label} />
+                      {(ts as TimesheetOut & ApprovalInfo).awaiting && ts.status === "submitted" && (
+                        <p className="text-[11px] text-ink-soft mt-1 max-w-[220px]">Waiting: {(ts as TimesheetOut & ApprovalInfo).awaiting}</p>
+                      )}
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <button
                         onClick={() => onReview(ts.id)}
                         className={`px-3 h-7 rounded-md text-xs font-semibold transition-colors ${
-                          label === "Pending"
+                          label === "Pending" && (ts as TimesheetOut & ApprovalInfo).can_review !== false
                             ? "bg-primary text-primary-foreground hover:bg-primary-hover"
                             : "border border-line text-ink-soft hover:bg-surface"
                         }`}
                       >
-                        {label === "Pending" ? "Review" : "View"}
+                        {label === "Pending" && (ts as TimesheetOut & ApprovalInfo).can_review !== false ? "Review" : "View"}
                       </button>
                       {ts.can_reopen && (
                         <button

@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import SetupAssistantPanel from "./SetupAssistantPanel";
 import { ApiError, documentsApi, type RagSource, type RagStatus } from "../lib/api";
 
-type Mode = "ask" | "search";
+type Mode = "ask" | "search" | "setup";
 
 interface Msg {
   id: number;
@@ -93,7 +94,7 @@ function Answer({ m }: { m: Msg }) {
 
 /** Floating assistant for managers and admins: click the round button to open a chat that answers from the
  *  documents uploaded in the Documents menu (with citations), or just searches them. */
-export default function ChatWidget({ userId, organizationId }: { userId: string; organizationId?: string }) {
+export default function ChatWidget({ userId, organizationId, isSuperuser = false }: { userId: string; organizationId?: string; isSuperuser?: boolean }) {
   const storeKey = `tsheet.docchat.v1.${userId}`;
   const [status, setStatus] = useState<RagStatus | null>(null);
   const [open, setOpen] = useState(false);
@@ -130,14 +131,15 @@ export default function ChatWidget({ userId, organizationId }: { userId: string;
     return () => document.removeEventListener("keydown", onKey);
   }, [open, close]);
 
-  if (!status || !status.enabled) return null;
-
-  const ready = status.configured;
+  // The Setup tab doesn't need document search, so the assistant stays available when that is switched off or unreachable.
+  const docsOn = !!status?.enabled;
+  const effMode: Mode = docsOn ? mode : "setup";
+  const ready = !!status?.configured;
   const push = (m: Omit<Msg, "id">) => setMsgs((prev) => [...prev, { ...m, id: idRef.current++ }]);
 
   async function send() {
     const text = input.trim();
-    if (!text || pending || !ready) return;
+    if (!text || pending || !ready || !status) return;
     setInput("");
     const history = msgs
       .filter((m) => m.kind === "text" && !m.error)
@@ -169,8 +171,7 @@ export default function ChatWidget({ userId, organizationId }: { userId: string;
     try { sessionStorage.removeItem(storeKey); } catch { /* ignore */ }
   }
 
-  if (!open) {
-    return (
+  const fab = !open ? (
       <button ref={fabRef} type="button" onClick={() => setOpen(true)} aria-label="Open document assistant"
         className="fixed bottom-5 right-5 z-50 h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg hover:bg-primary-hover flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-brass focus-visible:ring-offset-2">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -178,21 +179,22 @@ export default function ChatWidget({ userId, organizationId }: { userId: string;
           <path d="M8.5 11h7M8.5 14h4" />
         </svg>
       </button>
-    );
-  }
+  ) : null;
 
-  const placeholder = mode === "ask" ? "Ask about your documents…" : "Search your documents…";
+  const placeholder = effMode === "ask" ? "Ask about your documents…" : "Search your documents…";
   return (
-    <div role="dialog" aria-label="Document assistant"
-      className="fixed z-50 bottom-5 right-5 w-[400px] max-w-[calc(100vw-2rem)] h-[600px] max-h-[calc(100vh-2.5rem)] bg-surface border border-line rounded-xl shadow-2xl flex flex-col overflow-hidden">
+    <>
+    {fab}
+    <div role="dialog" aria-label="Document assistant" hidden={!open}
+      className={`${open ? "" : "hidden "}fixed z-50 bottom-5 right-5 w-[400px] max-w-[calc(100vw-2rem)] h-[600px] max-h-[calc(100vh-2.5rem)] bg-surface border border-line rounded-xl shadow-2xl flex flex-col overflow-hidden`}>
       <div className="bg-primary text-primary-foreground px-4 py-3 flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold leading-tight">Document assistant</div>
           <div className="text-[11px] opacity-80 leading-tight">
-            {status.documents > 0 ? `${status.documents} document${status.documents > 1 ? "s" : ""} searchable` : "No documents yet"}
+            {effMode === "setup" ? "Set up a project step by step" : status && status.documents > 0 ? `${status.documents} document${status.documents > 1 ? "s" : ""} searchable` : "No documents yet"}
           </div>
         </div>
-        {msgs.length > 0 && (
+        {effMode !== "setup" && msgs.length > 0 && (
           <button type="button" onClick={clear} className="text-[11px] font-semibold px-2 h-7 rounded hover:bg-white/15">Clear</button>
         )}
         <button type="button" onClick={close} aria-label="Minimize assistant" className="h-8 w-8 rounded hover:bg-white/15 flex items-center justify-center">
@@ -202,23 +204,27 @@ export default function ChatWidget({ userId, organizationId }: { userId: string;
 
       <div className="px-3 pt-2.5 pb-2 border-b border-line bg-paper">
         <div role="tablist" aria-label="Mode" className="inline-flex rounded-md border border-line bg-surface p-0.5">
-          {(["ask", "search"] as Mode[]).map((m) => (
-            <button key={m} role="tab" type="button" aria-selected={mode === m} onClick={() => setMode(m)}
-              className={`h-7 px-3 rounded text-xs font-semibold ${mode === m ? "bg-primary text-primary-foreground" : "text-ink-soft hover:text-ink"}`}>
-              {m === "ask" ? "Ask" : "Search"}
+          {(docsOn ? (["ask", "search", "setup"] as Mode[]) : (["setup"] as Mode[])).map((m) => (
+            <button key={m} role="tab" type="button" aria-selected={effMode === m} onClick={() => setMode(m)}
+              className={`h-7 px-3 rounded text-xs font-semibold ${effMode === m ? "bg-primary text-primary-foreground" : "text-ink-soft hover:text-ink"}`}>
+              {m === "ask" ? "Ask" : m === "search" ? "Search" : "Setup"}
             </button>
           ))}
         </div>
-        <span className="ml-2 text-[11px] text-ink-soft">{mode === "ask" ? "Get an answer with sources" : "Find matching passages"}</span>
+        <span className="ml-2 text-[11px] text-ink-soft">{effMode === "ask" ? "Get an answer with sources" : effMode === "search" ? "Find matching passages" : "Create a project, bill codes, people"}</span>
       </div>
 
-      <div ref={listRef} className="flex-1 overflow-y-auto px-3 py-3 space-y-3 bg-paper" aria-live="polite">
-        {!ready && (
+      <div className={`flex-1 min-h-0 bg-paper ${effMode === "setup" ? "flex flex-col" : "hidden"}`}>
+        <SetupAssistantPanel isSuperuser={isSuperuser} />
+      </div>
+
+      <div ref={listRef} className={`flex-1 overflow-y-auto px-3 py-3 space-y-3 bg-paper ${effMode === "setup" ? "hidden" : ""}`} aria-live="polite">
+        {!ready && status && (
           <div role="alert" className="rounded-md border border-warning/40 bg-warning-bg text-warning text-xs px-3 py-2">
-            Document search isn't available right now. {status.message}
+            Document search isn't available right now. {status?.message}
           </div>
         )}
-        {ready && msgs.length === 0 && (
+        {ready && status && msgs.length === 0 && (
           <div className="text-sm text-ink-soft px-1 pt-2">
             {status.documents > 0
               ? "Ask about the policies, sheets and files your admin has added. Answers show the passages they come from."
@@ -245,7 +251,7 @@ export default function ChatWidget({ userId, organizationId }: { userId: string;
         )}
       </div>
 
-      <form onSubmit={(e) => { e.preventDefault(); void send(); }} className="border-t border-line bg-surface p-2.5 flex items-end gap-2">
+      <form onSubmit={(e) => { e.preventDefault(); void send(); }} className={`border-t border-line bg-surface p-2.5 items-end gap-2 ${effMode === "setup" ? "hidden" : "flex"}`}>
         <textarea ref={inputRef} value={input} rows={1} maxLength={1000} disabled={!ready} aria-label={placeholder} placeholder={placeholder}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
@@ -257,5 +263,6 @@ export default function ChatWidget({ userId, organizationId }: { userId: string;
         </button>
       </form>
     </div>
+    </>
   );
 }

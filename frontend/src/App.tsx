@@ -42,6 +42,7 @@ import ProductSettingsPage from "./components/ProductSettingsPage";
 import HomepageGalleryPage from "./components/HomepageGalleryPage";
 import TourBuilderPage from "./components/TourBuilderPage";
 import UserSessionsPage from "./components/UserSessionsPage";
+import { approvalApi } from "./lib/approvalApi";
 import { authApi, featuresApi, licensingApi, tokenStore, type User } from "./lib/api";
 
 type Page =
@@ -220,6 +221,28 @@ export default function App() {
       })
       .catch(() => {
         if (!cancelled) setFeatures(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  // An employee who is named as a project's approver gets the Approvals menu too.
+  // (Managers and admins always have it.) Failure just means "not an approver".
+  const [isApprover, setIsApprover] = useState(false);
+  useEffect(() => {
+    if (!user || user.role !== "employee") {
+      setIsApprover(false);
+      return;
+    }
+    let cancelled = false;
+    approvalApi
+      .isApprover()
+      .then((v) => {
+        if (!cancelled) setIsApprover(v);
+      })
+      .catch(() => {
+        if (!cancelled) setIsApprover(false);
       });
     return () => {
       cancelled = true;
@@ -453,6 +476,20 @@ export default function App() {
     }
 
     // Employee
+    if (page === "approvals" && isApprover) {
+      if (reviewId !== null) {
+        return (
+          <ReviewTimesheet
+            timesheetId={reviewId}
+            onBack={() => {
+              setReviewId(null);
+              setPage("approvals");
+            }}
+          />
+        );
+      }
+      return <ManagerDashboard onReview={handleReview} onOpenMyTimesheet={(week) => { setMyWeek(week); setPage("timesheets"); }} managerId={currentUser.id} />;
+    }
     if (page === "dashboard") {
       return <EmployeeDashboard user={currentUser} onOpenTimesheet={(week) => { setMyWeek(week ?? null); setPage("timesheets"); }} />;
     }
@@ -484,6 +521,7 @@ export default function App() {
       licenseActive={effectiveLicenseActive}
       userId={currentUser.id}
       userName={currentUser.full_name}
+      isApprover={isApprover}
       currentPage={page}
       onNavigate={(p) => {
         setPage(p);

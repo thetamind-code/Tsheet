@@ -12,7 +12,6 @@ import {
   type User,
 } from "../lib/api";
 import { capitalize, formatHours } from "../lib/format";
-import { nameProblem, textProblem } from "../lib/inputGuard";
 import ImportProjectsPanel from "./ImportProjectsPanel";
 import { useFeature } from "../lib/ui";
 import ProjectBillCodesEditor, {
@@ -22,6 +21,8 @@ import ProjectBillCodesEditor, {
   type BillCodeRow,
 } from "./ProjectBillCodesEditor";
 import type { ProjectBillCodeOut } from "../lib/api";
+import { approvalApi, type ApprovalLevels } from "../lib/approvalApi";
+import ProjectApprovalLevelsEditor, { approvalLevelsValid } from "./ProjectApprovalLevelsEditor";
 
 const FILTERS = ["All", "Active", "Completed", "Archived"];
 const STATUS_OPTIONS: ProjectStatus[] = ["active", "completed", "archived"];
@@ -60,10 +61,6 @@ export default function ProjectsPage({
   const [newManagerId, setNewManagerId] = useState("");
   const [newOrganizationId, setNewOrganizationId] = useState("");
   const [organizations, setOrganizations] = useState<OrganizationOut[]>([]);
-  // When only one organization is open to this person (an Admin's own), a new project always belongs to it:
-  // it is shown read-only at the top of the form instead of being picked.
-  const activeOrgs = organizations.filter((o) => o.is_active);
-  const orgLocked = activeOrgs.length === 1;
   const [newStartDate, setNewStartDate] = useState("");
   const [newEndDate, setNewEndDate] = useState("");
   const [newBillHours, setNewBillHours] = useState("8");
@@ -89,6 +86,9 @@ export default function ProjectsPage({
   // plain read-only list for a manager. null until loaded.
   const [detailBillRows, setDetailBillRows] = useState<BillCodeRow[] | null>(null);
   const [detailBillItems, setDetailBillItems] = useState<ProjectBillCodeOut[] | null>(null);
+  // The project's approval hierarchy (who approves its timesheet hours, level by level), and who can be picked.
+  const [detailApprovers, setDetailApprovers] = useState<ApprovalLevels | null>(null);
+  const [approverCandidates, setApproverCandidates] = useState<User[]>([]);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [savingDetail, setSavingDetail] = useState(false);
   const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
@@ -124,15 +124,6 @@ export default function ProjectsPage({
     if (!isSuperuser) return;
     organizationsApi.list().then(setOrganizations).catch(() => {});
   }, [isSuperuser]);
-
-  // New Project: pick up the one organization automatically, and fetch the project code that belongs to it.
-  useEffect(() => {
-    if (!showAdd || !orgLocked || newOrganizationId) return;
-    const only = activeOrgs[0];
-    setNewOrganizationId(only.id);
-    projectsApi.nextCode(only.id).then(setNewCode).catch(() => setNewCode(""));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showAdd, organizations, newOrganizationId]);
 
   useEffect(() => {
     if (role !== "manager") return;
@@ -214,6 +205,12 @@ export default function ProjectsPage({
         );
       })
       .catch(() => setDetailError("Couldn't load bill codes."));
+    // Admins and the project's own manager set who approves its timesheets.
+    setDetailApprovers(null);
+    if (isSuperuser || (role === "manager" && !!currentUserId && p.manager_id === currentUserId)) {
+      approvalApi.get(p.id).then(setDetailApprovers).catch(() => setDetailError("Couldn't load the approvers."));
+      usersApi.list().then(setApproverCandidates).catch(() => setApproverCandidates([]));
+    }
   }
 
   function closeDetail() {
@@ -237,6 +234,9 @@ export default function ProjectsPage({
       });
       if (canEditBillCodes && detailBillRows) {
         await projectsApi.setBillCodes(detailProject.id, billRowsPayload(detailBillRows));
+      }
+      if (canEditBillCodes && detailApprovers) {
+        await approvalApi.set(detailProject.id, detailApprovers);
       }
       closeDetail();
       reload();
@@ -281,25 +281,6 @@ export default function ProjectsPage({
     return <div className="max-w-5xl mx-auto text-sm text-ink-soft">Loading…</div>;
   }
 
-  // Typed text is checked as people type (the server checks again): no scripts or HTML in names.
-  // Names: only letters, numbers, spaces, _ and -. When EDITING, that rule applies to a name that is being changed,
-  // so older projects such as "Billing (T&M)" can still be edited and saved without renaming them.
-  const newNameProblem = newName ? nameProblem(newName, "Project name") : null;
-  const newClientProblem = newClient ? nameProblem(newClient, "Client name") : null;
-  const detailNameProblem = detailName
-    ? detailProject && detailName === detailProject.name ? textProblem(detailName, "Project name") : nameProblem(detailName, "Project name")
-    : null;
-  const detailClientProblem = detailClient
-    ? detailProject && detailClient === (detailProject.client_name ?? "") ? textProblem(detailClient, "Client name") : nameProblem(detailClient, "Client name")
-    : null;
-  // New Project: name, start date, end date and bill hours are required; Create stays disabled until they are valid.
-  const newEndBeforeStart = !!newStartDate && !!newEndDate && newEndDate < newStartDate;
-  const newHoursOk = billHoursValue(newBillHours) !== null;
-  const newFormValid =
-    !!newName.trim() && !newNameProblem && !newClientProblem && !!newStartDate && !!newEndDate && !newEndBeforeStart && newHoursOk && billRowsValid(newBillRows);
-  const fieldCls = (bad: boolean, h: string) =>
-    `${h} rounded-md border text-sm text-ink focus:outline-none transition-all ${bad ? "border-danger focus:border-danger" : "border-line focus:border-primary"}`;
-
   const filtered = projects.filter(
     (p) => (filter === "All" || capitalize(p.status) === filter) && (p.name.toLowerCase().includes(search.toLowerCase()) || (p.project_code ?? "").toLowerCase().includes(search.toLowerCase()))
   );
@@ -333,8 +314,7 @@ export default function ProjectsPage({
                     setAddMenu(false);
                     setShowImport(false);
                     setShowAdd(true);
-                    setNewOrganizationId(""); // re-picked below (one organization) or by the person (several)
-                    if (!orgLocked) projectsApi.nextCode().then(setNewCode).catch(() => setNewCode(""));
+                    projectsApi.nextCode().then(setNewCode).catch(() => setNewCode(""));
                   }}
                   className="w-full text-left px-3 py-2 text-sm text-ink hover:bg-paper"
                 >
@@ -371,35 +351,6 @@ export default function ProjectsPage({
         <div className="bg-surface border border-line rounded-lg p-5 space-y-3">
           <h3 className="text-sm font-semibold text-ink">New Project</h3>
           <div className="grid sm:grid-cols-2 gap-3">
-            {isSuperuser && (
-              <label className="flex flex-col gap-1 text-xs text-ink-soft sm:col-span-2">
-                Organization
-                {orgLocked ? (
-                  <input
-                    value={activeOrgs[0].name}
-                    readOnly
-                    aria-readonly
-                    className="h-10 px-3 rounded-md border border-line bg-line/40 text-sm text-ink-soft cursor-not-allowed focus:outline-none"
-                  />
-                ) : (
-                  <select
-                    value={newOrganizationId}
-                    onChange={(e) => { setNewOrganizationId(e.target.value); projectsApi.nextCode(e.target.value || undefined).then(setNewCode).catch(() => setNewCode("")); }}
-                    className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all bg-surface"
-                  >
-                    <option value="">No organization</option>
-                    {activeOrgs.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <span className="text-[11px] text-ink-faint">
-                  {orgLocked ? "The project belongs to your organization. It can't be changed here." : "The organization the project belongs to; its code sets the project code prefix."}
-                </span>
-              </label>
-            )}
             <label className="flex flex-col gap-1 text-xs text-ink-soft sm:col-span-2">
               Project code
               <input
@@ -411,90 +362,74 @@ export default function ProjectsPage({
               />
               <span className="text-[11px] text-ink-faint">Generated automatically from the organization code. It can't be edited.</span>
             </label>
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Project name"
+              className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all"
+            />
+            <input
+              value={newClient}
+              onChange={(e) => setNewClient(e.target.value)}
+              placeholder="Client name (optional)"
+              className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all"
+            />
+            {isSuperuser && <select
+              value={newManagerId}
+              onChange={(e) => setNewManagerId(e.target.value)}
+              className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all bg-surface"
+            >
+              <option value="">Manager (defaults to you)</option>
+              {managers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.full_name}
+                </option>
+              ))}
+            </select>}
+            {isSuperuser && <select
+              value={newOrganizationId}
+              onChange={(e) => { setNewOrganizationId(e.target.value); projectsApi.nextCode(e.target.value).then(setNewCode).catch(() => setNewCode("")); }}
+              className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all bg-surface"
+            >
+              <option value="">Organization (optional)</option>
+              {organizations
+                .filter((o) => o.is_active)
+                .map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+            </select>}
             <label className="flex flex-col gap-1 text-xs text-ink-soft">
-              <span>Project name <span className="text-danger">*</span></span>
-              <input
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                aria-invalid={!!newNameProblem}
-                aria-required
-                className={`${fieldCls(!!newNameProblem, "h-10")} px-3`}
-              />
-              {newNameProblem ? (
-                <span className="text-[11px] text-danger">{newNameProblem}</span>
-              ) : (
-                <span className="text-[11px] text-ink-faint">Letters, numbers, spaces and . &amp; _ - only.</span>
-              )}
-            </label>
-            <label className="flex flex-col gap-1 text-xs text-ink-soft">
-              <span>Client name</span>
-              <input
-                value={newClient}
-                onChange={(e) => setNewClient(e.target.value)}
-                aria-invalid={!!newClientProblem}
-                className={`${fieldCls(!!newClientProblem, "h-10")} px-3`}
-              />
-              {newClientProblem ? (
-                <span className="text-[11px] text-danger">{newClientProblem}</span>
-              ) : (
-                <span className="text-[11px] text-ink-faint">Letters, numbers, spaces and . &amp; _ - only.</span>
-              )}
-            </label>
-            {isSuperuser && (
-              <label className="flex flex-col gap-1 text-xs text-ink-soft">
-                Manager
-                <select
-                  value={newManagerId}
-                  onChange={(e) => setNewManagerId(e.target.value)}
-                  className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all bg-surface"
-                >
-                  <option value="">Defaults to you</option>
-                  {managers.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label className="flex flex-col gap-1 text-xs text-ink-soft">
-              <span>Start date <span className="text-danger">*</span></span>
+              Start date
               <input
                 type="date"
-                required
                 value={newStartDate}
                 onChange={(e) => setNewStartDate(e.target.value)}
-                className={`${fieldCls(false, "h-10")} px-3`}
+                className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all"
               />
             </label>
             <label className="flex flex-col gap-1 text-xs text-ink-soft">
-              <span>End date <span className="text-danger">*</span></span>
+              End date
               <input
                 type="date"
-                required
-                min={newStartDate || undefined}
                 value={newEndDate}
                 onChange={(e) => setNewEndDate(e.target.value)}
-                aria-invalid={newEndBeforeStart}
-                className={`${fieldCls(newEndBeforeStart, "h-10")} px-3`}
+                className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all"
               />
-              {newEndBeforeStart && <span className="text-[11px] text-danger">End date can't be before the start date.</span>}
             </label>
             <label className="flex flex-col gap-1 text-xs text-ink-soft">
-              <span>Bill hours (per day) <span className="text-danger">*</span></span>
+              Bill hours (per day)
               <input
                 type="number"
-                required
                 min={0.5}
                 max={24}
                 step={0.5}
                 value={newBillHours}
                 onChange={(e) => setNewBillHours(e.target.value)}
                 placeholder="8"
-                aria-invalid={!newHoursOk}
-                className={`${fieldCls(!newHoursOk, "h-10")} px-3`}
+                className="h-10 px-3 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all"
               />
-              {!newHoursOk && <span className="text-[11px] text-danger">Enter hours above 0 and up to 24.</span>}
             </label>
           </div>
           {(
@@ -509,7 +444,7 @@ export default function ProjectsPage({
           <div className="flex gap-2">
             <button
               onClick={handleCreate}
-              disabled={creating || !newFormValid}
+              disabled={creating || !newName.trim() || !billRowsValid(newBillRows) || billHoursValue(newBillHours) === null}
               className="h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary-hover transition-colors disabled:opacity-50"
             >
               Create
@@ -555,10 +490,8 @@ export default function ProjectsPage({
                   <input
                     value={detailName}
                     onChange={(e) => setDetailName(e.target.value)}
-                    aria-invalid={!!detailNameProblem}
-                    className={`${fieldCls(!!detailNameProblem, "h-9")} px-2.5`}
+                    className="h-9 px-2.5 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all"
                   />
-                  {detailNameProblem && <span className="text-[11px] text-danger">{detailNameProblem}</span>}
                 </label>
                 <label className="flex flex-col gap-1 text-xs text-ink-soft">
                   Client
@@ -566,10 +499,8 @@ export default function ProjectsPage({
                     value={detailClient}
                     onChange={(e) => setDetailClient(e.target.value)}
                     placeholder="Client"
-                    aria-invalid={!!detailClientProblem}
-                    className={`${fieldCls(!!detailClientProblem, "h-9")} px-2.5`}
+                    className="h-9 px-2.5 rounded-md border border-line text-sm text-ink focus:outline-none focus:border-primary transition-all"
                   />
-                  {detailClientProblem && <span className="text-[11px] text-danger">{detailClientProblem}</span>}
                 </label>
                 <label className="flex flex-col gap-1 text-xs text-ink-soft">
                   Organization
@@ -665,6 +596,22 @@ export default function ProjectsPage({
                 )}
               </div>
 
+              {canEditBillCodes && (
+                <div>
+                  <h4 className="text-xs font-semibold text-ink-soft uppercase tracking-wide mb-2">Approval hierarchy</h4>
+                  {detailApprovers ? (
+                    <ProjectApprovalLevelsEditor levels={detailApprovers} onChange={setDetailApprovers} candidates={approverCandidates.filter((u) => {
+                      // Only managers, and only people of this project's own organization.
+                      const orgId = detailOrganizationId || detailProject.organization_id;
+                      const uOrg = (u as { organization_id?: string | null }).organization_id;
+                      return u.role === "manager" && !(orgId && uOrg && uOrg !== orgId);
+                    })} />
+                  ) : (
+                    <p className="text-sm text-ink-soft py-1">Loading…</p>
+                  )}
+                </div>
+              )}
+
               <div>
                 <h4 className="text-xs font-semibold text-ink-soft uppercase tracking-wide mb-2">Assigned employees</h4>
                 {!detailMembers && <p className="text-sm text-ink-soft py-2">Loading…</p>}
@@ -703,7 +650,7 @@ export default function ProjectsPage({
               </button>
               <button
                 onClick={handleSaveDetail}
-                disabled={savingDetail || !detailName.trim() || !!detailNameProblem || !!detailClientProblem || billHoursValue(detailBillHours) === null || (canEditBillCodes && !!detailBillRows && !billRowsValid(detailBillRows))}
+                disabled={savingDetail || !detailName.trim() || billHoursValue(detailBillHours) === null || (canEditBillCodes && !!detailBillRows && !billRowsValid(detailBillRows)) || (canEditBillCodes && !!detailApprovers && !approvalLevelsValid(detailApprovers))}
                 className="h-9 px-5 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary-hover transition-colors disabled:opacity-50"
               >
                 {savingDetail ? "Saving…" : "Save changes"}
