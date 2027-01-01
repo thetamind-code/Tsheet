@@ -185,11 +185,11 @@ export default function ChatWidget({ userId, organizationId, isSuperuser = false
   return (
     <>
     {fab}
-    <div role="dialog" aria-label="Document assistant" hidden={!open}
+    <div role="dialog" aria-label="Tsheet assistant" hidden={!open}
       className={`${open ? "" : "hidden "}fixed z-50 bottom-5 right-5 w-[400px] max-w-[calc(100vw-2rem)] h-[600px] max-h-[calc(100vh-2.5rem)] bg-surface border border-line rounded-xl shadow-2xl flex flex-col overflow-hidden`}>
       <div className="bg-primary text-primary-foreground px-4 py-3 flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold leading-tight">Document assistant</div>
+          <div className="text-sm font-semibold leading-tight">Tsheet assistant</div>
           <div className="text-[11px] opacity-80 leading-tight">
             {effMode === "setup" ? "Set up a project step by step" : status && status.documents > 0 ? `${status.documents} document${status.documents > 1 ? "s" : ""} searchable` : "No documents yet"}
           </div>

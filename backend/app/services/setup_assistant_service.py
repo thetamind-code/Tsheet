@@ -187,7 +187,7 @@ def _num(v: Any) -> Optional[float]:
 def new_state() -> dict:
     return {"step": "project", "asked": None, "draft": {}, "project": None, "positions": [], "pos_queue": [], "lines": [],
             "bc_i": 0, "extra_codes": [], "approvers_done": False, "queue": [], "people": [], "assigned": [], "pending": None,
-            "created": []}
+            "created": [], "assigned_info": [], "task": {}}
 
 
 def _clean_state(state: Optional[dict]) -> dict:
@@ -905,7 +905,8 @@ def _next_assignment(st: dict, ctx: _Ctx, engine: str = "rules", prefix: str = "
         return _out(st, prefix + "Create this assignment?" + (f" ({left} more after this.)" if left else ""),
                     proposal=_assignment_proposal(st, {"id": q["id"], "name": q["name"]}, q["position"], q["start"], q["end"]), quick=["Create", "Skip"], engine=engine)
     st["draft"], st["asked"] = {}, None
-    return _out(st, prefix + "Anyone else to assign? Give a name, or say “done”.", quick=["done"], engine=engine)
+    more = " Say “create task” to add a task for someone's assignment period." if st.get("assigned_info") else ""
+    return _out(st, prefix + "Anyone else to assign? Give a name, or say “done”." + more, quick=(["create task"] if more else []) + ["done"], engine=engine)
 
 
 def _finish(st: dict, ctx: _Ctx) -> SetupTurnOut:
@@ -915,6 +916,9 @@ def _finish(st: dict, ctx: _Ctx) -> SetupTurnOut:
     lines.append("• Positions: " + (", ".join(x["name"] for x in st["positions"]) or "—"))
     lines.append(f"• Bill codes set: {len(st['lines'])}")
     lines.append(f"• People assigned: {len(st['assigned'])}" + (" (" + ", ".join(st["assigned"][:8]) + ")" if st["assigned"] else ""))
+    ntask = st["created"].count("task")
+    if ntask:
+        lines.append(f"• Tasks created: {ntask}")
     return _out(st, "All set. Here's what we did:\n" + "\n".join(lines) + "\n\nYou can say “start over” to set up another project.", quick=["start over"], finished=True)
 
 
@@ -997,8 +1001,13 @@ def _on_event(st: dict, ev, ctx: _Ctx) -> SetupTurnOut:
         q = st["queue"].pop(0) if st["queue"] else None
         if q:
             st["assigned"].append(q["name"])
+            st["assigned_info"].append({"id": q["id"], "name": q["name"], "start": q["start"], "end": q["end"]})
         st["created"].append("assignment")
         return _next_assignment(st, ctx, prefix=f"Assigned {q['name'] if q else 'them'}.\n\n")
+    if kind == "task":
+        name = (st.get("task") or {}).get("who", {}).get("name") or "them"
+        st["created"].append("task")
+        return _task_prompt(st, f"Task created for {name}.\n\n")
     return _out(st, "Done. What next?")
 
 
@@ -1047,6 +1056,8 @@ def _cancelled(st: dict, ctx: _Ctx, pend: dict) -> SetupTurnOut:
         if st["queue"]:
             st["queue"].pop(0)
         return _next_assignment(st, ctx, prefix="Skipped.\n\n")
+    if kind == "task":
+        return _task_prompt(st, "Okay, no task.\n\n")
     return _out(st, "Okay.")
 
 
@@ -1059,6 +1070,71 @@ def greeting(ctx: _Ctx, st: dict) -> SetupTurnOut:
                 "I'll show you each item and create it only when you say so.\n\nStart with the project: what is it called? "
                 "(You can give more at once, like “Apollo for Acme, 01-01-2027 to 30-06-2027”.)",
                 quick=["Use an existing project"] if ctx.projects else [])
+
+
+# ------------------------------------- tasks for an assignment period -------------------------------------
+
+_TASK_RE = re.compile(r"^(?:please\s+)?(?:create|add|make|new)\s+(?:a\s+|an\s+|new\s+|another\s+|the\s+)*tasks?\b\s*(?:called|named|for|:|-)?\s*(.*)$", re.I | re.S)
+
+
+def _task_prompt(st: dict, prefix: str = "") -> SetupTurnOut:
+    st["task"], st["draft"], st["asked"] = {}, {}, None
+    return _out(st, prefix + "Anyone else to assign? Give a name, say “create task” for another task, or say “done”.", quick=["create task", "done"])
+
+
+def _start_task(st: dict, ctx: _Ctx, rest: str) -> SetupTurnOut:
+    people = st.get("assigned_info") or []
+    if not people:
+        st["step"], st["draft"], st["asked"], st["task"] = "assignments", {}, None, {}
+        return _out(st, "Nobody is assigned to this project yet, and a task follows a person's assignment period. Who should be assigned first? Give a name, or several.")
+    st["step"] = "assignments"
+    t = st["task"] = {"name": None, "who": None}
+    rest = rest.strip(" .:-")
+    low = rest.lower()
+    hit = [p for p in people if p["name"].lower() in low]
+    if hit:
+        t["who"] = hit[0]
+        rest = re.sub(re.escape(hit[0]["name"]), " ", rest, flags=re.I)
+        rest = re.sub(r"^(?:\s*(?:for|to|assigned to)\s+)|(?:\s+(?:for|to)\s*)$", " ", rest.strip(), flags=re.I)
+    elif len(people) == 1:
+        t["who"] = people[0]
+    t["name"] = _cap(re.sub(r"^(?:called|named)\s+", "", rest.strip(" .:-\"'"), flags=re.I), 255) or None
+    return _task_next(st)
+
+
+def _task_next(st: dict) -> SetupTurnOut:
+    t, people = st["task"], st["assigned_info"]
+    if not t.get("who"):
+        st["asked"] = "task_who"
+        return _out(st, "Which assignment is the task for? " + ", ".join(f"{p['name']} ({_fmt(p['start'])} to {_fmt(p['end'])})" for p in people[:8]) + ".",
+                    quick=[p["name"] for p in people[:6]] + ["cancel"])
+    if not t.get("name"):
+        st["asked"] = "task_name"
+        w = t["who"]
+        return _out(st, f"What's the task called? It will be for {w['name']}, {_fmt(w['start'])} to {_fmt(w['end'])}.", quick=["cancel"])
+    w = t["who"]
+    st["asked"] = None
+    return _out(st, "Create this task?", quick=["Create", "Skip"], proposal={
+        "kind": "task", "title": f"Create task for {w['name']}?",
+        "summary": [*_project_lines(st), ["Owner", w["name"]], ["Period", f"{_fmt(w['start'])} to {_fmt(w['end'])}"]],
+        "fields": [_f("name", "Task name", t["name"], required=True), _f("start_date", "From", w["start"], "date"), _f("due_date", "Due", w["end"], "date"),
+                   _f("estimated_hours", "Estimated hours", "", "number")],
+        "request": {"method": "POST", "path": f"/projects/{st['project']['id']}/tasks",
+                    "body": {"name": t["name"], "owner_id": w["id"], "start_date": w["start"], "due_date": w["end"], "is_milestone": False, "status": "todo"}}})
+
+
+def _task_answer(st: dict, msg: str, ctx: _Ctx) -> SetupTurnOut:
+    t, w = st["task"], _words(msg)
+    if w in ("cancel", "no", "skip", "nevermind", "never mind", "done", "none"):
+        return _task_prompt(st, "Okay, no task.\n\n")
+    if st["asked"] == "task_who":
+        m, cands = best_match(msg, [{"full_name": p["name"], **p} for p in st["assigned_info"]], ("full_name",))
+        if not m:
+            return _out(st, "I didn't catch who. " + ", ".join(p["name"] for p in st["assigned_info"][:8]) + ".", quick=[p["name"] for p in st["assigned_info"][:6]] + ["cancel"])
+        t["who"] = {k: m[k] for k in ("id", "name", "start", "end")}
+    else:
+        t["name"] = _cap(msg.strip(" .\"'"), 255)
+    return _task_next(st)
 
 
 # ------------------------------------- going back / changing an earlier step -------------------------------------
@@ -1151,6 +1227,12 @@ def turn(inp: SetupTurnIn, actor: dict, today: Optional[date] = None) -> SetupTu
         if w in ("cancel", "no", "skip", "skip this one", "change", "change something", "use a different code", "nope"):
             return _cancelled(st, ctx, pend)
         st["pending"] = None  # the user is correcting the draft by typing
+    # Tasks for an assignment period
+    if st.get("project") and st.get("task") and st.get("asked") in ("task_who", "task_name"):
+        return _task_answer(st, msg, ctx)
+    tm = _TASK_RE.match(msg) if st.get("project") and st["step"] in ("assignments", "done", "approvers") else None
+    if tm:
+        return _start_task(st, ctx, tm.group(1))
     # Going back / changing an earlier step works from anywhere
     if st["step"] not in ("done",) and not inp.event:
         tgt = _nav_target(msg, st["step"])

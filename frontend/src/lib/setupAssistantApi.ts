@@ -78,7 +78,7 @@ async function call<T>(path: string, method = "GET", body?: unknown, retried = f
   return data as T;
 }
 
-const ALLOWED = [/^\/projects(\/[\w-]+\/(bill-codes|approvers))?$/, /^\/setup-assistant\/projects\/[\w-]+\/(positions|bill-codes)$/, /^\/users$/, /^\/assignments$/];
+const ALLOWED = [/^\/projects(\/[\w-]+\/(bill-codes|approvers|tasks))?$/, /^\/setup-assistant\/projects\/[\w-]+\/(positions|bill-codes)$/, /^\/users$/, /^\/assignments$/];
 
 /** Lists the assistant needs to match names (best effort: a list the user may not see just comes back empty). */
 export async function loadContext(isSuperuser: boolean): Promise<SetupContext> {
@@ -140,7 +140,7 @@ export function proposalProblem(p: SetupProposal, values: Record<string, string>
     if (f.required && v === "") return `${f.label} is required.`;
     if (f.type === "number" && v !== "" && (!Number.isFinite(Number(v)) || Number(v) < 0)) return `${f.label} must be a number.`;
   }
-  const s = get("start_date"), e = get("end_date");
+  const s = get("start_date"), e = get("end_date") || get("due_date");
   if (s && e && e < s) return "The end date is before the start date.";
   return null;
 }

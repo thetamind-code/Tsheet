@@ -1,5 +1,5 @@
 // Setup assistant: a chat that sets up a project step by step (project, positions, bill codes, approvers, people).
-// It lives as the "Setup" tab of the Document assistant bubble. The assistant proposes; nothing is created until the user
+// It lives as the "Setup" tab of the Tsheet assistant bubble. The assistant proposes; nothing is created until the user
 // clicks Create, and creation goes through the normal APIs as the signed-in user.
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
