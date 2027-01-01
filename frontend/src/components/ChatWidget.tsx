@@ -166,13 +166,59 @@ export default function ChatWidget({ userId, organizationId, isSuperuser = false
     }
   }
 
+  // ---- drag the window by its header (position is remembered; double-click the header to put it back in the corner)
+  const POS_KEY = "tsheet.assistant.pos";
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(() => {
+    try {
+      const raw = localStorage.getItem(POS_KEY);
+      const v = raw ? (JSON.parse(raw) as { left: number; top: number }) : null;
+      return v && Number.isFinite(v.left) && Number.isFinite(v.top) ? v : null;
+    } catch { return null; }
+  });
+  const dragRef = useRef<{ dx: number; dy: number } | null>(null);
+  const clampPos = useCallback((left: number, top: number) => {
+    const el = dialogRef.current;
+    const w = el?.offsetWidth ?? 400, h = el?.offsetHeight ?? 600;
+    return { left: Math.min(Math.max(0, left), Math.max(0, window.innerWidth - w)), top: Math.min(Math.max(0, top), Math.max(0, window.innerHeight - Math.min(h, 80))) };
+  }, []);
+  useEffect(() => {
+    const onResize = () => setPos((p) => (p ? clampPos(p.left, p.top) : p));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [clampPos]);
+  function dragStart(e: React.PointerEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest("button")) return;
+    const el = dialogRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    dragRef.current = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not supported */ }
+  }
+  function dragMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (d) setPos(clampPos(e.clientX - d.dx, e.clientY - d.dy));
+  }
+  function dragEnd() {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setPos((p) => {
+      try { if (p) localStorage.setItem(POS_KEY, JSON.stringify(p)); } catch { /* ignore */ }
+      return p;
+    });
+  }
+  function resetPos() {
+    setPos(null);
+    try { localStorage.removeItem(POS_KEY); } catch { /* ignore */ }
+  }
+
   function clear() {
     setMsgs([]);
     try { sessionStorage.removeItem(storeKey); } catch { /* ignore */ }
   }
 
   const fab = !open ? (
-      <button ref={fabRef} type="button" onClick={() => setOpen(true)} aria-label="Open document assistant"
+      <button ref={fabRef} type="button" onClick={() => setOpen(true)} aria-label="Open Tsheet assistant"
         className="fixed bottom-5 right-5 z-50 h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg hover:bg-primary-hover flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-brass focus-visible:ring-offset-2">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z" />
@@ -185,9 +231,12 @@ export default function ChatWidget({ userId, organizationId, isSuperuser = false
   return (
     <>
     {fab}
-    <div role="dialog" aria-label="Tsheet assistant" hidden={!open}
+    <div ref={dialogRef} role="dialog" aria-label="Tsheet assistant" hidden={!open}
+      style={pos ? { left: pos.left, top: pos.top, right: "auto", bottom: "auto" } : undefined}
       className={`${open ? "" : "hidden "}fixed z-50 bottom-5 right-5 w-[400px] max-w-[calc(100vw-2rem)] h-[600px] max-h-[calc(100vh-2.5rem)] bg-surface border border-line rounded-xl shadow-2xl flex flex-col overflow-hidden`}>
-      <div className="bg-primary text-primary-foreground px-4 py-3 flex items-center gap-2">
+      <div onPointerDown={dragStart} onPointerMove={dragMove} onPointerUp={dragEnd} onPointerCancel={dragEnd} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest("button")) resetPos(); }}
+        title="Drag to move · double-click to reset" style={{ touchAction: "none" }}
+        className="bg-primary text-primary-foreground px-4 py-3 flex items-center gap-2 cursor-move select-none">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold leading-tight">Tsheet assistant</div>
           <div className="text-[11px] opacity-80 leading-tight">
